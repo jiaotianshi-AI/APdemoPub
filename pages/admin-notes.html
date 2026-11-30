@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>后台管理 - 意见与计划</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/css/auth.css">
+  <link rel="stylesheet" href="/assets/css/admin.css">
+  <link rel="stylesheet" href="/assets/css/admin-notes.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="logo">FocusGo</span><span class="slogan">Focus. Steps. Progress.</span></div>
+      <nav class="admin-nav" aria-label="后台导航">
+        <a href="/admin" class="nav-link">账号管理</a>
+        <a href="/admin/ai" class="nav-link">AI 评分设置</a>
+        <a href="/admin/writing" class="nav-link">写作设置</a>
+        <a href="/admin/notes" class="nav-link" aria-current="page">意见与计划</a>
+      </nav>
+      <div class="topbar-right">
+        <span class="who" id="whoami"></span>
+        <button type="button" class="btn" id="logout-btn">退出登录</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="admin notes-admin">
+    <div class="head-row">
+      <h1>意见与计划</h1>
+      <a class="btn primary" href="/note?from=/admin/notes" id="write-btn">写一条</a>
+    </div>
+    <p class="muted">大家提的意见都在这里，你自己记的修改计划也在这里。可以改状态、写备注（提意见的人能看到），还可以按日期范围导出成 CSV。</p>
+
+    <div class="tabs" role="group" aria-label="按状态筛选" id="status-tabs"></div>
+
+    <form class="filter-bar" id="filters" novalidate>
+      <div class="field grow">
+        <label for="account" class="sr-only">按账号筛选</label>
+        <select id="account"><option value="">全部账号</option></select>
+      </div>
+      <button type="button" class="btn" id="filter-toggle" aria-expanded="false" aria-controls="more-panel">
+        <span id="more-label">更多筛选</span><span class="badge-n" id="more-n" hidden><span id="more-num" aria-hidden="true"></span><span class="sr-only"> 项已选</span></span>
+      </button>
+    </form>
+    <div class="more-panel" id="more-panel" hidden>
+      <div class="more-grid">
+        <div class="field grow">
+          <label for="q">关键词（内容、备注）</label>
+          <input id="q" type="search" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="from">从（日期）</label>
+          <input id="from" type="date">
+        </div>
+        <div class="field">
+          <label for="to">到（日期，含当天）</label>
+          <input id="to" type="date">
+        </div>
+      </div>
+      <div class="actions-row">
+        <button type="button" class="btn" id="export-btn">导出 CSV</button>
+        <button type="button" class="btn" id="clear-btn">清除筛选</button>
+      </div>
+      <p class="hint" id="export-hint">导出的是当前筛选出来的全部结果（包括上面的账号和状态）；不选日期就导出全部。日期按你的账号时区算。</p>
+    </div>
+
+    <p id="summary" class="status" role="status"></p>
+    <ul class="note-cards" id="list"></ul>
+    <div class="more-row"><button type="button" class="btn" id="more-btn" hidden>加载更多</button></div>
+  </main>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-message">
+    <div>
+      <p id="confirm-message"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="confirm-cancel">取消</button>
+        <button type="button" class="btn danger" id="confirm-ok">删除</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="/assets/js/page-common.js"></script>
+  <script src="/assets/js/admin-notes.js"></script>
+</body>
+</html>

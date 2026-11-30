@@ -1,0 +1,48 @@
+/* 提建议（Note）页面：以手机竖屏为主 */
+.topbar-inner .lang { display: flex; align-items: center; }
+.lang-sep { color: var(--c-muted); }
+.lang-btn { min-width: 44px; min-height: 44px; padding: 0 10px; border: 0; background: transparent; color: var(--c-muted); font-weight: 500; border-radius: 8px; cursor: pointer; }
+.lang-btn[aria-pressed="true"] { color: var(--c-primary-dark); font-weight: 700; text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 2px; }
+
+.note { max-width: 680px; margin: 0 auto; padding: 8px 16px 96px; }
+.back { margin: 0; }
+.back-link { display: inline-flex; align-items: center; min-height: 44px; color: var(--c-primary-dark); font-weight: 600; text-decoration: none; }
+.back-link:hover { text-decoration: underline; }
+.note h1 { font-size: 1.5rem; color: var(--c-primary-dark); }
+.lead { margin-top: 6px; color: var(--c-muted); }
+.privacy { margin-top: 10px; padding: 10px 14px; border-radius: 10px; background: #fff7ed; color: #9a3412; font-weight: 600; }
+.admin-link { margin-top: 10px; }
+.admin-link a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border-radius: 22px; background: var(--c-primary-soft); color: var(--c-primary-dark); font-weight: 700; text-decoration: none; }
+
+.composer { margin-top: 14px; padding: 14px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.composer textarea { width: 100%; font: inherit; font-size: 1.0625rem; line-height: 1.55; padding: 10px 12px; border: 1px solid #94a3b8; border-radius: 12px; resize: vertical; min-height: 9em; background: #ffffff; color: inherit; }
+.live { margin: 6px 0 0; padding: 8px 12px; border-radius: 10px; background: #eff6ff; color: var(--c-primary-dark); }
+.tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 10px; }
+.mic { display: inline-flex; align-items: center; gap: 8px; }
+.mic.on { background: #dc2626; border-color: #dc2626; color: #ffffff; }
+.mic.on:hover { background: #b91c1c; }
+#mic-lang { min-height: 44px; padding: 0 10px; border: 1px solid #94a3b8; border-radius: 10px; background: #ffffff; }
+.count { margin-left: auto; color: var(--c-muted); font-size: 0.875rem; }
+.composer .hint { margin-top: 8px; }
+.composer .msg { margin-top: 10px; }
+.send { width: 100%; margin-top: 12px; min-height: 48px; font-size: 1.0625rem; }
+
+.mine { margin-top: 24px; }
+.mine h2 { font-size: 1.125rem; color: var(--c-primary-dark); }
+.notes { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.note-item { padding: 12px 14px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 14px; }
+.note-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
+.note-time { color: var(--c-muted); font-size: 0.9375rem; }
+.note-status { display: inline-block; padding: 2px 12px; border-radius: 999px; font-size: 0.875rem; font-weight: 700; background: var(--c-primary-soft); color: var(--c-primary-dark); }
+.st-planned, .st-doing { background: #fef3c7; color: #92400e; }
+.st-done { background: var(--c-ok-bg); color: var(--c-ok); }
+.st-wontdo { background: #e5e7eb; color: #374151; }
+.note-text { margin: 8px 0 0; white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
+.note-reply { margin-top: 10px; padding: 8px 12px; border-left: 4px solid var(--c-primary); background: #f8fafc; border-radius: 6px; }
+.note-reply-label { font-size: 0.8125rem; font-weight: 700; color: var(--c-primary-dark); }
+.note-reply-text { margin-top: 2px; white-space: pre-wrap; word-break: break-word; }
+.btn.small { margin-top: 10px; padding: 0 14px; font-size: 0.9375rem; }
+
+dialog { width: min(420px, calc(100% - 32px)); border: 0; border-radius: var(--radius); padding: 20px; box-shadow: 0 12px 40px rgba(15, 23, 42, 0.35); color: var(--c-text); background: var(--c-card); }
+dialog::backdrop { background: rgba(15, 23, 42, 0.6); }
+.dialog-actions { margin-top: 16px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
