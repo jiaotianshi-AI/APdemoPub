@@ -7,7 +7,6 @@ const { STATUSES } = require('./routes-notes');
 
 const MAX_REPLY = 1000;
 const EXPORT_MAX = 20000;
-const ROLES = ['admin', 'supervisor', 'student', 'support'];
 const ROLE_ZH = { admin: '管理员', supervisor: '督导者', student: '学生', support: '客服' };
 const DIR_ZH = { apdemo: 'AP 自学', writing: '写作', '': '' };
 const STATUS_ZH = { new: '新', planned: '计划中', doing: '进行中', done: '已完成', wontdo: '不做' };
@@ -31,11 +30,6 @@ function filters(url, tz) {
     if (!list.length || list.some((x) => !STATUSES.includes(x))) throw httpError(422, 'INVALID_STATUS', '状态不正确。');
     where.push(`status IN (${list.map(() => '?').join(',')})`); args.push(...list);
   }
-  const role = q.get('role');
-  if (role) {
-    if (!ROLES.includes(role)) throw httpError(422, 'INVALID_ROLE', '角色不正确。');
-    where.push('role = ?'); args.push(role);
-  }
   const from = q.get('from'), to = q.get('to');
   if (from) {
     const f = dateToIso(from, tz);
@@ -52,7 +46,7 @@ function filters(url, tz) {
   const account = (q.get('account') || '').trim();
   if (account) {
     if (Array.from(account).length > 64) throw httpError(422, 'INVALID_ACCOUNT', '账号名太长。');
-    where.push("username LIKE ? ESCAPE '\\'"); args.push('%' + account.replace(/[\\%_]/g, (c) => '\\' + c) + '%');
+    where.push('username = ? COLLATE NOCASE'); args.push(account); // 下拉选单里选的账号名，精确匹配（不区分大小写）
   }
   const text = (q.get('q') || '').trim();
   if (text) {
@@ -60,6 +54,12 @@ function filters(url, tz) {
     where.push("(body LIKE ? ESCAPE '\\' OR username LIKE ? ESCAPE '\\' OR admin_reply LIKE ? ESCAPE '\\')"); args.push(like, like, like);
   }
   return { sql: where.length ? 'WHERE ' + where.join(' AND ') : '', args };
+}
+
+// 提过意见的账号（含已删除的账号），供“按账号筛选”下拉选单用
+function accounts(res) {
+  const rows = db.prepare('SELECT username, COUNT(*) AS n FROM notes GROUP BY username ORDER BY username COLLATE NOCASE').all();
+  sendJson(res, 200, { accounts: rows.map((r) => ({ username: r.username, count: r.n })) });
 }
 
 function list(res, ctx, url) {
@@ -135,6 +135,7 @@ module.exports = async function adminNotesApi(req, res, pathname, ctx) {
   const url = new URL(req.url, 'http://localhost');
   if (pathname === '/api/admin/notes' && req.method === 'GET') return list(res, ctx, url);
   if (pathname === '/api/admin/notes/export' && req.method === 'GET') return exportCsv(res, ctx, url);
+  if (pathname === '/api/admin/notes/accounts' && req.method === 'GET') return accounts(res);
   const m = /^\/api\/admin\/notes\/(\d+)$/.exec(pathname);
   if (m && req.method === 'PATCH') return update(req, res, ctx, Number(m[1]));
   if (m && req.method === 'DELETE') return remove(res, ctx, Number(m[1]));

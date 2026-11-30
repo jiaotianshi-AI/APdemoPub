@@ -97,7 +97,7 @@ test("管理员接口：非管理员一律 403；未登录 401", async ({ playwr
   expect((await anon.get("/api/admin/notes")).status()).toBe(401);
   for (const type of ["student", "supervisor", "support"]) {
     const c = await loginCtx(playwright, baseURL, (await makeUser(type, "ntno", type === "student" ? "AP Biology" : undefined)).username);
-    for (const [m, p] of [["get", "/api/admin/notes"], ["get", "/api/admin/notes/export"], ["patch", "/api/admin/notes/1"], ["delete", "/api/admin/notes/1"]]) {
+    for (const [m, p] of [["get", "/api/admin/notes"], ["get", "/api/admin/notes/accounts"], ["get", "/api/admin/notes/export"], ["patch", "/api/admin/notes/1"], ["delete", "/api/admin/notes/1"]]) {
       const r = await c[m](p, { headers: H, data: m === "patch" ? { status: "done" } : undefined });
       expect(r.status(), type + " " + m + " " + p).toBe(403);
     }
@@ -127,14 +127,20 @@ test("管理员：列表、按状态/角色/搜索/日期筛选、分页、统�
   expect(Object.keys(l.counts).sort()).toEqual(["doing", "done", "new", "planned", "wontdo"]);
   expect((await adminList(admin, `?q=${tag}&status=planned`)).notes.map((n) => n.status)).toEqual(["planned"]);
   expect((await adminList(admin, `?q=${tag}&status=new,planned`)).total).toBe(2);
-  expect((await adminList(admin, `?q=${tag}&role=supervisor`)).total).toBe(1);
   expect((await adminList(admin, `?q=${s1.username}`)).total).toBe(2); // 按账号名搜
-  // 按账号筛选：包含即可、不区分大小写；特殊字符不当通配符
+  // 按账号筛选（下拉选单选出来的账号名，精确匹配、不区分大小写）；没有“角色”筛选
+  expect((await adminList(admin, `?q=${tag}&account=${s1.username}`)).total).toBe(2);
   expect((await adminList(admin, `?q=${tag}&account=${s1.username.toUpperCase()}`)).total).toBe(2);
-  expect((await adminList(admin, `?q=${tag}&account=${sup.username.slice(0, 8)}`)).total).toBe(1);
+  expect((await adminList(admin, `?q=${tag}&account=${sup.username}`)).total).toBe(1);
+  expect((await adminList(admin, `?q=${tag}&account=${s1.username.slice(0, 6)}`)).total).toBe(0); // 只是前半截，不算
   expect((await adminList(admin, `?q=${tag}&account=nobody_here`)).total).toBe(0);
-  expect((await adminList(admin, `?account=${encodeURIComponent("%")}`)).total).toBe(0); // 账号名里没有 %，不会匹配全部
+  expect((await adminList(admin, `?account=${encodeURIComponent("%")}`)).total).toBe(0);
+  expect((await adminList(admin, `?q=${tag}&role=supervisor`)).total).toBe(3); // 角色参数已经不存在，被忽略
   expect((await admin.get("/api/admin/notes?account=" + "x".repeat(65))).status()).toBe(422);
+  // 账号下拉选单的数据：提过意见的账号和条数
+  const accs = (await (await admin.get("/api/admin/notes/accounts")).json()).accounts;
+  expect(accs.find((a) => a.username === s1.username)).toEqual({ username: s1.username, count: 2 });
+  expect(accs.find((a) => a.username === sup.username)).toEqual({ username: sup.username, count: 1 });
   // 日期按管理员的时区：6/10 当天只包含 6/10 当地时间的那条
   expect((await adminList(admin, `?q=${tag}&from=2031-06-10&to=2031-06-10`)).notes.map((n) => n.text)).toEqual([`${tag} 想要深色模式`]);
   expect((await adminList(admin, `?q=${tag}&from=2031-06-09&to=2031-06-10`)).total).toBe(2);
@@ -145,7 +151,7 @@ test("管理员：列表、按状态/角色/搜索/日期筛选、分页、统�
   // 筛选条件里的特殊字符不会当通配符
   expect((await adminList(admin, "?q=" + encodeURIComponent("%"))).notes.every((n) => /%/.test(n.text + n.username + n.adminReply))).toBe(true);
   // 校验
-  for (const qs of ["?status=bogus", "?role=king", "?from=2031-13-01", "?to=abc", "?from=2031-06-12&to=2031-06-10"]) expect((await admin.get("/api/admin/notes" + qs)).status(), qs).toBe(422);
+  for (const qs of ["?status=bogus", "?from=2031-13-01", "?to=abc", "?from=2031-06-12&to=2031-06-10"]) expect((await admin.get("/api/admin/notes" + qs)).status(), qs).toBe(422);
   // 改状态和备注
   const id = l.notes[2].id;
   let r = await admin.patch("/api/admin/notes/" + id, { headers: H, data: { status: "doing", adminReply: "  已排进计划  " } });

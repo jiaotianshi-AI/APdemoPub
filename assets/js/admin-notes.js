@@ -40,8 +40,7 @@
   function query() {
     var p = new URLSearchParams();
     if (state.status) p.set("status", state.status);
-    if ($("account").value.trim()) p.set("account", $("account").value.trim());
-    if ($("role").value) p.set("role", $("role").value);
+    if ($("account").value) p.set("account", $("account").value);
     if ($("q").value.trim()) p.set("q", $("q").value.trim());
     if ($("from").value) p.set("from", $("from").value);
     if ($("to").value) p.set("to", $("to").value);
@@ -188,7 +187,7 @@
   $("confirm-ok").addEventListener("click", function () {
     var id = state.confirmId;
     closeConfirm();
-    api("DELETE", "/api/admin/notes/" + id).then(function () { load(true); }).catch(function (e) { setStatus(e.message, true); });
+    api("DELETE", "/api/admin/notes/" + id).then(function () { load(true); loadAccounts(); }).catch(function (e) { setStatus(e.message, true); });
   });
 
   /* ---------- 导出 ---------- */
@@ -198,15 +197,28 @@
     window.location.href = "/api/admin/notes/export?" + query().toString(); // 浏览器直接下载（登录状态由 cookie 带上）
   });
 
+  /* ---------- 账号下拉选单：列出提过意见的账号 ---------- */
+  function loadAccounts() {
+    return api("GET", "/api/admin/notes/accounts").then(function (d) {
+      var sel = $("account"), cur = sel.value;
+      clear(sel);
+      var all = el("option", "", "全部账号");
+      all.value = "";
+      sel.appendChild(all);
+      d.accounts.forEach(function (a) { var o = el("option", "", a.username + "（" + a.count + "）"); o.value = a.username; sel.appendChild(o); });
+      sel.value = d.accounts.some(function (a) { return a.username === cur; }) ? cur : "";
+      if (sel.value !== cur) load(true); // 选中的账号已经没有意见了（被删光）：回到“全部账号”
+    }).catch(function () { /* 下拉选单加载失败不影响列表 */ });
+  }
+
   /* ---------- 筛选 ---------- */
   // 折叠时只有“按账号筛选”和“更多筛选”按钮并排；点“更多筛选”才展开关键词、角色、日期和导出。
   // 展开区里有条件时，按钮上显示条数，免得折叠后忘了还有筛选在生效
-  function moreCount() { return ["q", "role", "from", "to"].filter(function (id) { return !!$(id).value; }).length; }
+  function moreCount() { return ["q", "from", "to"].filter(function (id) { return !!$(id).value; }).length; }
   function updateMoreBadge() {
     var n = moreCount();
     $("more-n").hidden = n === 0;
-    $("more-n").textContent = String(n);
-    $("filter-toggle").setAttribute("aria-label", "更多筛选" + (n ? "（已选 " + n + " 项）" : ""));
+    $("more-num").textContent = String(n); // 数字给眼睛看；读屏软件读“更多筛选 n 项已选”，名称包含可见文字
   }
   $("filter-toggle").addEventListener("click", function () {
     var open = $("more-panel").hidden;
@@ -216,11 +228,11 @@
   });
   var timer = null;
   function onFilter() { updateMoreBadge(); clearTimeout(timer); timer = setTimeout(function () { load(true); }, 250); }
-  ["account", "q"].forEach(function (id) { $(id).addEventListener("input", onFilter); });
-  ["role", "from", "to"].forEach(function (id) { $(id).addEventListener("change", onFilter); });
+  $("q").addEventListener("input", onFilter);
+  ["account", "from", "to"].forEach(function (id) { $(id).addEventListener("change", onFilter); });
   $("filters").addEventListener("submit", function (e) { e.preventDefault(); load(true); });
   $("clear-btn").addEventListener("click", function () {
-    ["account", "q", "role", "from", "to"].forEach(function (id) { $(id).value = ""; });
+    ["account", "q", "from", "to"].forEach(function (id) { $(id).value = ""; });
     updateMoreBadge();
     load(true);
   });
@@ -228,4 +240,5 @@
 
   api("GET", "/api/me").then(function (me) { $("whoami").textContent = "当前管理员：" + me.username + "（" + me.tzLabel.zh.replace("，", "，时区：") + "）"; }).catch(function () { /* 忽略 */ });
   load(true);
+  loadAccounts();
 })();

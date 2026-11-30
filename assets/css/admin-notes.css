@@ -5,14 +5,14 @@
 .notes-admin .tabs { margin-top: 14px; }
 .filter-bar { margin-top: 10px; display: flex; align-items: flex-end; gap: 10px; }
 .filter-bar .field { margin-top: 0; flex: 1; min-width: 0; }
-.filter-bar .field input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #94a3b8; border-radius: 10px; background: #ffffff; }
+.filter-bar .field input, .filter-bar .field select { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #94a3b8; border-radius: 10px; background: #ffffff; font: inherit; }
 #filter-toggle { flex: none; display: inline-flex; align-items: center; gap: 6px; }
 #filter-toggle.on { background: var(--c-primary-soft); }
 .badge-n { display: inline-block; min-width: 22px; padding: 0 6px; border-radius: 11px; background: var(--c-primary); color: #ffffff; font-size: 0.8125rem; line-height: 22px; text-align: center; }
 .badge-n[hidden] { display: none; }
 .more-panel { margin-top: 8px; padding: 4px 14px 14px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 14px; }
 .more-panel[hidden] { display: none; }
-.more-grid { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 0 12px; align-items: end; }
+.more-grid { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 0 12px; align-items: end; }
 .more-grid .field { margin-top: 10px; min-width: 0; }
 .more-grid .field input, .more-grid .field select { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #94a3b8; border-radius: 10px; background: #ffffff; }
 .actions-row { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }

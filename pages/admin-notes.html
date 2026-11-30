@@ -39,10 +39,10 @@
     <form class="filter-bar" id="filters" novalidate>
       <div class="field grow">
         <label for="account" class="sr-only">按账号筛选</label>
-        <input id="account" type="search" placeholder="按账号筛选" autocomplete="off">
+        <select id="account"><option value="">全部账号</option></select>
       </div>
       <button type="button" class="btn" id="filter-toggle" aria-expanded="false" aria-controls="more-panel">
-        <span id="more-label">更多筛选</span><span class="badge-n" id="more-n" hidden></span>
+        <span id="more-label">更多筛选</span><span class="badge-n" id="more-n" hidden><span id="more-num" aria-hidden="true"></span><span class="sr-only"> 项已选</span></span>
       </button>
     </form>
     <div class="more-panel" id="more-panel" hidden>
@@ -50,16 +50,6 @@
         <div class="field grow">
           <label for="q">关键词（内容、备注）</label>
           <input id="q" type="search" autocomplete="off">
-        </div>
-        <div class="field">
-          <label for="role">角色</label>
-          <select id="role">
-            <option value="">全部</option>
-            <option value="student">学生</option>
-            <option value="supervisor">督导者</option>
-            <option value="support">客服</option>
-            <option value="admin">管理员</option>
-          </select>
         </div>
         <div class="field">
           <label for="from">从（日期）</label>
