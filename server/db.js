@@ -291,6 +291,26 @@ for (const [col, ddl] of [['input_tokens', 'INTEGER'], ['output_tokens', 'INTEGE
   if (!db.prepare('PRAGMA table_info(writing_turns)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE writing_turns ADD COLUMN ${col} ${ddl}`);
 }
 if (startVersion < 9) db.exec('PRAGMA user_version = 9');
+// 10 = 意见与计划（Note 页面）：每条记录提交者账号名（快照）、角色、提交时间、提交时所在页面；管理员可改状态和备注
+db.exec(`
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY,
+  account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,   -- 账号被删除后，记录保留（用 username 快照显示）
+  username TEXT NOT NULL,
+  role TEXT NOT NULL,
+  direction TEXT NOT NULL DEFAULT '',     -- 学生所属板块：apdemo / writing；其他角色为空
+  body TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',        -- 提交时所在页面，例如 /writing
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'planned', 'doing', 'done', 'wontdo')),
+  admin_reply TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_notes_created ON notes (created_at);
+CREATE INDEX IF NOT EXISTS idx_notes_account ON notes (account_id);
+CREATE INDEX IF NOT EXISTS idx_notes_status ON notes (status);
+`);
+if (startVersion < 10) db.exec('PRAGMA user_version = 10');
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 
 // 事务辅助：fn 抛异常则回滚

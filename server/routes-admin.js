@@ -255,6 +255,7 @@ function setSubjectDisabled(res, ctx, idText, disabled) {
 }
 
 module.exports = async function adminApi(req, res, pathname, ctx) {
+  if (pathname === '/api/admin/notes' || pathname.startsWith('/api/admin/notes/')) return require('./routes-admin-notes')(req, res, pathname, ctx);
   if (pathname === '/api/admin/writing' || pathname.startsWith('/api/admin/writing/')) return require('./routes-admin-writing')(req, res, pathname, ctx);
   if (pathname === '/api/admin/ai' || pathname.startsWith('/api/admin/ai/')) return require('./routes-admin-ai')(req, res, pathname, ctx);
   const url = new URL(req.url, 'http://localhost');

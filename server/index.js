@@ -11,6 +11,7 @@ const files = require('./files');
 const attempts = require('./attempts');
 const subjects = require('./subjects');
 const writingApi = require('./routes-writing');
+const notesApi = require('./routes-notes');
 const { httpError, sendJson, sendText, redirect, sendFile } = require('./http');
 
 const PAGES = path.join(config.root, 'pages');
@@ -91,6 +92,7 @@ async function handleApi(req, res, pathname) {
     if (ctx.account.type !== 'admin') throw httpError(403, 'FORBIDDEN', '没有权限。');
     return adminApi(req, res, pathname, ctx);
   }
+  if (pathname === '/api/notes' || pathname.startsWith('/api/notes/')) return notesApi(req, res, pathname, ctx); // 所有角色都能提交和查看自己的意见
   if (pathname.startsWith('/api/student/')) {
     if (ctx.account.type !== 'student') throw httpError(403, 'FORBIDDEN', '没有权限。');
     if (subjects.directionOf(ctx.account) !== 'apdemo') throw httpError(403, 'WRONG_DIRECTION', '这个账号不属于 AP 自学板块。');
