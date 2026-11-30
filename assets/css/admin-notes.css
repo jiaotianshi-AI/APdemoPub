@@ -3,9 +3,18 @@
 .notes-admin .head-row .btn { display: inline-flex; align-items: center; text-decoration: none; }
 .notes-admin > .muted { margin-top: 6px; }
 .notes-admin .tabs { margin-top: 14px; }
-.filters { margin-top: 10px; display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 0 12px; align-items: end; }
-.filters .field { margin-top: 10px; min-width: 0; }
-.filters .field input, .filters .field select { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #94a3b8; border-radius: 10px; background: #ffffff; }
+.filter-bar { margin-top: 10px; display: flex; align-items: flex-end; gap: 10px; }
+.filter-bar .field { margin-top: 0; flex: 1; min-width: 0; }
+.filter-bar .field input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #94a3b8; border-radius: 10px; background: #ffffff; }
+#filter-toggle { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+#filter-toggle.on { background: var(--c-primary-soft); }
+.badge-n { display: inline-block; min-width: 22px; padding: 0 6px; border-radius: 11px; background: var(--c-primary); color: #ffffff; font-size: 0.8125rem; line-height: 22px; text-align: center; }
+.badge-n[hidden] { display: none; }
+.more-panel { margin-top: 8px; padding: 4px 14px 14px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: 14px; }
+.more-panel[hidden] { display: none; }
+.more-grid { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 0 12px; align-items: end; }
+.more-grid .field { margin-top: 10px; min-width: 0; }
+.more-grid .field input, .more-grid .field select { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid #94a3b8; border-radius: 10px; background: #ffffff; }
 .actions-row { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .note-cards { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
 .note-card { background: var(--c-card); border: 1px solid var(--c-border); border-radius: 14px; box-shadow: var(--shadow); overflow: hidden; }
@@ -34,8 +43,8 @@
 .more-row { margin-top: 14px; display: flex; justify-content: center; }
 .dialog-actions { margin-top: 16px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 @media (max-width: 700px) {
-  .filters { grid-template-columns: 1fr 1fr; }
-  .filters .grow { grid-column: 1 / -1; }
+  .more-grid { grid-template-columns: 1fr 1fr; }
+  .more-grid .grow { grid-column: 1 / -1; }
   .tabs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 2px; }
   .tab { flex: 0 0 auto; white-space: nowrap; }
 }

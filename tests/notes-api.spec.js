@@ -129,6 +129,12 @@ test("管理员：列表、按状态/角色/搜索/日期筛选、分页、统�
   expect((await adminList(admin, `?q=${tag}&status=new,planned`)).total).toBe(2);
   expect((await adminList(admin, `?q=${tag}&role=supervisor`)).total).toBe(1);
   expect((await adminList(admin, `?q=${s1.username}`)).total).toBe(2); // 按账号名搜
+  // 按账号筛选：包含即可、不区分大小写；特殊字符不当通配符
+  expect((await adminList(admin, `?q=${tag}&account=${s1.username.toUpperCase()}`)).total).toBe(2);
+  expect((await adminList(admin, `?q=${tag}&account=${sup.username.slice(0, 8)}`)).total).toBe(1);
+  expect((await adminList(admin, `?q=${tag}&account=nobody_here`)).total).toBe(0);
+  expect((await adminList(admin, `?account=${encodeURIComponent("%")}`)).total).toBe(0); // 账号名里没有 %，不会匹配全部
+  expect((await admin.get("/api/admin/notes?account=" + "x".repeat(65))).status()).toBe(422);
   // 日期按管理员的时区：6/10 当天只包含 6/10 当地时间的那条
   expect((await adminList(admin, `?q=${tag}&from=2031-06-10&to=2031-06-10`)).notes.map((n) => n.text)).toEqual([`${tag} 想要深色模式`]);
   expect((await adminList(admin, `?q=${tag}&from=2031-06-09&to=2031-06-10`)).total).toBe(2);
@@ -166,11 +172,11 @@ test("红点：管理员看到“新”意见条数，其他角色恒为 0", asy
   const n1 = (await (await admin.get("/api/notes/summary")).json()).newCount;
   expect(n1).toBeGreaterThanOrEqual(2); // 其他测试可能同时也在提交，所以只比较“至少”和“相差”
   expect(await (await c.get("/api/notes/summary")).json()).toEqual({ newCount: 0 });
-  const before = db.prepare("SELECT COUNT(*) AS n FROM notes WHERE status = 'new'").get().n;
+  // 只数这个账号自己的“新”意见（其他测试同时也在增删别人的，全局数字会变）
+  const mineNew = () => db.prepare("SELECT COUNT(*) AS n FROM notes WHERE account_id = ? AND status = 'new'").get(u.id).n;
+  expect(mineNew()).toBe(2);
   db.prepare("UPDATE notes SET status = 'done' WHERE account_id = ?").run(u.id);
-  const after = db.prepare("SELECT COUNT(*) AS n FROM notes WHERE status = 'new'").get().n;
-  expect(before - after).toBe(2);
-  expect((await (await admin.get("/api/notes/summary")).json()).newCount).toBeLessThanOrEqual(n1);
+  expect(mineNew()).toBe(0);
   await c.dispose(); await admin.dispose();
 });
 
@@ -241,4 +247,14 @@ test("导出 CSV：指定日期范围和状态；中文不乱码（带 BOM）；
   expect(empty.length).toBe(1);
   expect(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'export_notes' AND detail LIKE '2031-07-01 ~ 2031-07-03%'").get().n).toBeGreaterThanOrEqual(1); // Chromium 和 WebKit 各跑一遍，所以可能不止一条
   await admin.dispose();
+});
+
+test("编号永不重复：删掉最新的一条后，新提交的意见拿到的是更大的新编号", async ({ playwright, baseURL }) => {
+  const u = await makeUser("student", "ntid", "AP Biology");
+  const ctx = await loginCtx(playwright, baseURL, u.username);
+  const first = (await (await post(ctx, { text: "第一条" })).json()).note;
+  expect((await ctx.delete("/api/notes/" + first.id, { headers: H })).status()).toBe(200);
+  const next = (await (await post(ctx, { text: "第二条" })).json()).note;
+  expect(next.id).toBeGreaterThan(first.id); // 即使删掉的是当时最新的一条
+  await ctx.dispose();
 });

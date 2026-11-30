@@ -294,7 +294,7 @@ if (startVersion < 9) db.exec('PRAGMA user_version = 9');
 // 10 = 意见与计划（Note 页面）：每条记录提交者账号名（快照）、角色、提交时间、提交时所在页面；管理员可改状态和备注
 db.exec(`
 CREATE TABLE IF NOT EXISTS notes (
-  id INTEGER PRIMARY KEY,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,  -- 编号永不重复使用：审计日志和导出的“编号”都靠它指向同一条意见（删除后新意见也不会拿到旧编号）
   account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,   -- 账号被删除后，记录保留（用 username 快照显示）
   username TEXT NOT NULL,
   role TEXT NOT NULL,

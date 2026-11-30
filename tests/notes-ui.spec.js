@@ -272,7 +272,14 @@ test("后台“意见与计划”：列表（账号、角色、时间、来源�
   const { u1 } = await seedNotes(prefix);
   await login(page, "e2e_admin");
   await page.goto("/admin/notes");
-  await page.fill("#q", prefix);
+  // 折叠时只有“按账号筛选”和“更多筛选”并排；其他筛选项都收起来
+  await expect(page.locator("#account")).toBeVisible();
+  await expect(page.locator("#filter-toggle")).toBeVisible();
+  await expect(page.locator("#filter-toggle")).toHaveAttribute("aria-expanded", "false");
+  for (const sel of ["#q", "#role", "#from", "#to", "#export-btn", "#clear-btn"]) await expect(page.locator(sel), sel).toBeHidden();
+  const rowTops = await page.evaluate(() => ["account", "filter-toggle"].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().top)));
+  expect(Math.abs(rowTops[0] - rowTops[1])).toBeLessThan(20); // 并排（同一行）
+  await page.fill("#account", prefix);
   await expect(page.locator("#list .note-card")).toHaveCount(3);
   await expect(page.locator("#summary")).toContainText("共 3 条");
   const first = page.locator("#list .note-card").first(); // 最新的在前
@@ -300,6 +307,21 @@ test("后台“意见与计划”：列表（账号、角色、时间、来源�
   await expect(page.locator("#list .note-card")).toHaveCount(1);
   await page.getByRole("button", { name: /^全部/ }).click();
   await expect(page.locator("#list .note-card")).toHaveCount(3);
+  // 账号筛选：只有这一个账号的两条
+  await page.fill("#account", u1.username.toUpperCase()); // 不区分大小写
+  await expect(page.locator("#list .note-card")).toHaveCount(2);
+  await page.fill("#account", prefix);
+  await expect(page.locator("#list .note-card")).toHaveCount(3);
+  // 更多筛选：点开才看到关键词、角色、日期和导出；有条件时按钮上显示条数
+  await page.click("#filter-toggle");
+  await expect(page.locator("#filter-toggle")).toHaveAttribute("aria-expanded", "true");
+  for (const sel of ["#q", "#role", "#from", "#to", "#export-btn", "#clear-btn"]) await expect(page.locator(sel), sel).toBeVisible();
+  await expect(page.locator("#more-n")).toBeHidden();
+  await page.fill("#q", "深色");
+  await expect(page.locator("#list .note-card")).toHaveCount(1);
+  await expect(page.locator("#more-n")).toHaveText("1");
+  await page.fill("#q", "");
+  await expect(page.locator("#list .note-card")).toHaveCount(3);
   // 角色
   await page.selectOption("#role", "student");
   await expect(page.locator("#list .note-card")).toHaveCount(2);
@@ -308,8 +330,23 @@ test("后台“意见与计划”：列表（账号、角色、时间、来源�
   await page.fill("#from", "2032-03-11"); await page.fill("#to", "2032-03-11");
   await expect(page.locator("#list .note-card")).toHaveCount(1);
   await expect(page.locator("#list .nc-text")).toHaveText(`${prefix} 想要深色模式`);
+  await expect(page.locator("#more-n")).toHaveText("2"); // 两个日期
   await page.fill("#from", ""); await page.fill("#to", "");
   await expect(page.locator("#list .note-card")).toHaveCount(3);
+  // 收起后筛选条件仍然生效，按钮上的条数提示还在；“清除筛选”全部清掉
+  await page.selectOption("#role", "student");
+  await expect(page.locator("#list .note-card")).toHaveCount(2);
+  await page.click("#filter-toggle");
+  await expect(page.locator("#role")).toBeHidden();
+  await expect(page.locator("#more-n")).toHaveText("1");
+  await expect(page.locator("#list .note-card")).toHaveCount(2);
+  await page.click("#filter-toggle");
+  await page.click("#clear-btn");
+  await expect(page.locator("#account")).toHaveValue("");
+  await expect(page.locator("#more-n")).toBeHidden();
+  await page.fill("#account", prefix);
+  await expect(page.locator("#list .note-card")).toHaveCount(3);
+  await page.click("#filter-toggle"); // 收起，后面的步骤不再用展开区
   // 改状态：选择后立即保存；写备注点保存
   const card = page.locator("#list .note-card", { hasText: `${prefix} 按钮太小` });
   await card.locator(".nc-toggle").click();
@@ -342,8 +379,9 @@ test("后台：导出 CSV——按当前筛选（日期范围、状态）下载�
   await seedNotes(prefix);
   await login(page, "e2e_admin");
   await page.goto("/admin/notes");
-  await page.fill("#q", prefix);
+  await page.fill("#account", prefix);
   await expect(page.locator("#list .note-card")).toHaveCount(3);
+  await page.click("#filter-toggle"); // 日期和导出在“更多筛选”里
   await page.fill("#from", "2032-03-10"); await page.fill("#to", "2032-03-11");
   await expect(page.locator("#list .note-card")).toHaveCount(2);
   const [dl] = await Promise.all([page.waitForEvent("download"), page.click("#export-btn")]);
@@ -368,8 +406,9 @@ test("后台页面：手机竖屏无横向滚动；无障碍（axe）；触控�
   await seedNotes(prefix);
   await login(page, "e2e_admin");
   await page.goto("/admin/notes");
-  await page.fill("#q", prefix);
+  await page.fill("#account", prefix);
   await expect(page.locator("#list .note-card")).toHaveCount(3);
+  await page.click("#filter-toggle"); // 展开的和折叠的都要检查
   await page.locator("#list .note-card").first().locator(".nc-toggle").click(); // 一条展开、其余折叠，两种状态都检查
   const sw = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
   expect(sw[0]).toBeLessThanOrEqual(sw[1]);

@@ -49,6 +49,11 @@ function filters(url, tz) {
     where.push('created_at < ?'); args.push(new Date(t.ms).toISOString());
   }
   if (from && to && from > to) throw httpError(422, 'INVALID_RANGE', '开始日期不能晚于结束日期。');
+  const account = (q.get('account') || '').trim();
+  if (account) {
+    if (Array.from(account).length > 64) throw httpError(422, 'INVALID_ACCOUNT', '账号名太长。');
+    where.push("username LIKE ? ESCAPE '\\'"); args.push('%' + account.replace(/[\\%_]/g, (c) => '\\' + c) + '%');
+  }
   const text = (q.get('q') || '').trim();
   if (text) {
     const like = '%' + text.replace(/[\\%_]/g, (c) => '\\' + c) + '%';

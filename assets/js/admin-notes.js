@@ -40,6 +40,7 @@
   function query() {
     var p = new URLSearchParams();
     if (state.status) p.set("status", state.status);
+    if ($("account").value.trim()) p.set("account", $("account").value.trim());
     if ($("role").value) p.set("role", $("role").value);
     if ($("q").value.trim()) p.set("q", $("q").value.trim());
     if ($("from").value) p.set("from", $("from").value);
@@ -198,10 +199,31 @@
   });
 
   /* ---------- 筛选 ---------- */
+  // 折叠时只有“按账号筛选”和“更多筛选”按钮并排；点“更多筛选”才展开关键词、角色、日期和导出。
+  // 展开区里有条件时，按钮上显示条数，免得折叠后忘了还有筛选在生效
+  function moreCount() { return ["q", "role", "from", "to"].filter(function (id) { return !!$(id).value; }).length; }
+  function updateMoreBadge() {
+    var n = moreCount();
+    $("more-n").hidden = n === 0;
+    $("more-n").textContent = String(n);
+    $("filter-toggle").setAttribute("aria-label", "更多筛选" + (n ? "（已选 " + n + " 项）" : ""));
+  }
+  $("filter-toggle").addEventListener("click", function () {
+    var open = $("more-panel").hidden;
+    $("more-panel").hidden = !open;
+    $("filter-toggle").setAttribute("aria-expanded", open ? "true" : "false");
+    $("filter-toggle").classList.toggle("on", open);
+  });
   var timer = null;
-  function onFilter() { clearTimeout(timer); timer = setTimeout(function () { load(true); }, 250); }
-  ["q", "role", "from", "to"].forEach(function (id) { $(id).addEventListener(id === "q" ? "input" : "change", onFilter); });
+  function onFilter() { updateMoreBadge(); clearTimeout(timer); timer = setTimeout(function () { load(true); }, 250); }
+  ["account", "q"].forEach(function (id) { $(id).addEventListener("input", onFilter); });
+  ["role", "from", "to"].forEach(function (id) { $(id).addEventListener("change", onFilter); });
   $("filters").addEventListener("submit", function (e) { e.preventDefault(); load(true); });
+  $("clear-btn").addEventListener("click", function () {
+    ["account", "q", "role", "from", "to"].forEach(function (id) { $(id).value = ""; });
+    updateMoreBadge();
+    load(true);
+  });
   $("more-btn").addEventListener("click", function () { load(false); });
 
   api("GET", "/api/me").then(function (me) { $("whoami").textContent = "当前管理员：" + me.username + "（" + me.tzLabel.zh.replace("，", "，时区：") + "）"; }).catch(function () { /* 忽略 */ });

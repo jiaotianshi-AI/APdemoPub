@@ -36,33 +36,45 @@
 
     <div class="tabs" role="group" aria-label="按状态筛选" id="status-tabs"></div>
 
-    <form class="filters" id="filters" novalidate>
+    <form class="filter-bar" id="filters" novalidate>
       <div class="field grow">
-        <label for="q">搜索（内容、账号名、备注）</label>
-        <input id="q" type="search" autocomplete="off">
+        <label for="account" class="sr-only">按账号筛选</label>
+        <input id="account" type="search" placeholder="按账号筛选" autocomplete="off">
       </div>
-      <div class="field">
-        <label for="role">角色</label>
-        <select id="role">
-          <option value="">全部</option>
-          <option value="student">学生</option>
-          <option value="supervisor">督导者</option>
-          <option value="support">客服</option>
-          <option value="admin">管理员</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="from">从（日期）</label>
-        <input id="from" type="date">
-      </div>
-      <div class="field">
-        <label for="to">到（日期，含当天）</label>
-        <input id="to" type="date">
-      </div>
+      <button type="button" class="btn" id="filter-toggle" aria-expanded="false" aria-controls="more-panel">
+        <span id="more-label">更多筛选</span><span class="badge-n" id="more-n" hidden></span>
+      </button>
     </form>
-    <div class="actions-row">
-      <button type="button" class="btn" id="export-btn">导出 CSV</button>
-      <span class="hint" id="export-hint">导出的是上面筛选出来的全部结果；不选日期就导出全部。日期按你的账号时区算。</span>
+    <div class="more-panel" id="more-panel" hidden>
+      <div class="more-grid">
+        <div class="field grow">
+          <label for="q">关键词（内容、备注）</label>
+          <input id="q" type="search" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="role">角色</label>
+          <select id="role">
+            <option value="">全部</option>
+            <option value="student">学生</option>
+            <option value="supervisor">督导者</option>
+            <option value="support">客服</option>
+            <option value="admin">管理员</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="from">从（日期）</label>
+          <input id="from" type="date">
+        </div>
+        <div class="field">
+          <label for="to">到（日期，含当天）</label>
+          <input id="to" type="date">
+        </div>
+      </div>
+      <div class="actions-row">
+        <button type="button" class="btn" id="export-btn">导出 CSV</button>
+        <button type="button" class="btn" id="clear-btn">清除筛选</button>
+      </div>
+      <p class="hint" id="export-hint">导出的是当前筛选出来的全部结果（包括上面的账号和状态）；不选日期就导出全部。日期按你的账号时区算。</p>
     </div>
 
     <p id="summary" class="status" role="status"></p>
