@@ -30,6 +30,7 @@ const ROLE_FILES = {
   '/assets/css/admin.css': 'admin', '/assets/js/admin.js': 'admin', '/assets/js/admin-ai.js': 'admin', '/assets/js/admin-writing.js': 'admin',
   '/assets/css/supervisor.css': 'supervisor', '/assets/js/supervisor.js': 'supervisor',
   '/assets/css/exam.css': 'student', '/assets/js/exam.js': 'student',
+  '/assets/css/admin-notes.css': 'admin', '/assets/js/admin-notes.js': 'admin',
   '/assets/css/writing.css': 'student', '/assets/js/writing.js': 'student',
   '/assets/css/writing-home.css': 'student', '/assets/js/writing-home.js': 'student'
 };
@@ -43,6 +44,8 @@ const PAGE_ROUTES = {
   '/apdemo/exam': { role: 'student', direction: 'apdemo', file: path.join(PAGES, 'exam.html'), csp: EXAM_CSP },
   '/writing': { role: 'student', direction: 'writing', file: path.join(PAGES, 'writing.html'), csp: WRITING_HOME_CSP }, // 需允许 YouTube
   '/writing/write': { role: 'student', direction: 'writing', file: path.join(PAGES, 'writing-write.html') },
+  '/note': { role: null, file: path.join(PAGES, 'note.html') }, // 所有登录的角色都能进（意见与计划）
+  '/admin/notes': { role: 'admin', file: path.join(PAGES, 'admin-notes.html') },
   '/supervisor': { role: 'supervisor', file: path.join(PAGES, 'supervisor.html') },
   '/pending': { role: 'support', file: path.join(PAGES, 'pending.html') },
   '/admin': { role: 'admin', file: path.join(PAGES, 'admin.html') },

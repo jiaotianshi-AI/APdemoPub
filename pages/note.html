@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>提建议</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/css/auth.css">
+  <link rel="stylesheet" href="/assets/css/note.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="logo">FocusGo</span><span class="slogan">Focus. Steps. Progress.</span></div>
+      <div class="topbar-right">
+        <div class="lang" role="group" id="lang-group">
+          <button type="button" class="lang-btn" data-lang="zh" lang="zh-CN">中文</button>
+          <span class="lang-sep" aria-hidden="true">|</span>
+          <button type="button" class="lang-btn" data-lang="en" lang="en">EN</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="note">
+    <p class="back"><a class="back-link" id="back-link" href="/"></a></p>
+    <h1 id="title"></h1>
+    <p class="lead" id="lead"></p>
+    <p class="privacy" id="privacy" hidden></p>
+    <p class="admin-link" id="admin-link" hidden><a id="admin-link-a" href="/admin/notes"></a></p>
+
+    <section class="composer" aria-labelledby="title">
+      <label for="text" class="sr-only" id="text-label"></label>
+      <textarea id="text" rows="6" maxlength="2000" autocomplete="off"></textarea>
+      <p class="live" id="live" aria-live="polite" hidden></p>
+      <div class="tools">
+        <button type="button" class="btn mic" id="mic-btn" aria-pressed="false" hidden>
+          <svg class="icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <span id="mic-label"></span>
+        </button>
+        <label class="sr-only" for="mic-lang" id="mic-lang-label"></label>
+        <select id="mic-lang" hidden>
+          <option value="zh-CN">中文</option>
+          <option value="en-US">English</option>
+        </select>
+        <span class="count" id="count" aria-hidden="true"></span>
+      </div>
+      <p class="hint" id="voice-hint"></p>
+      <p class="msg" id="msg" role="status" hidden></p>
+      <button type="button" class="btn primary send" id="send-btn"></button>
+    </section>
+
+    <section class="mine" aria-labelledby="mine-title">
+      <h2 id="mine-title"></h2>
+      <ul class="notes" id="notes"></ul>
+      <p class="muted" id="empty" hidden></p>
+    </section>
+  </main>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-message">
+    <div>
+      <p id="confirm-message"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="confirm-cancel"></button>
+        <button type="button" class="btn danger" id="confirm-ok"></button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="/assets/js/note.js"></script>
+</body>
+</html>

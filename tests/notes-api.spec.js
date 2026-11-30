@@ -1,6 +1,6 @@
 // 意见与计划（Note）：提交、查看自己的、删除自己的；管理员查看全部、筛选、改状态和备注、删除、导出 CSV
 const { test, expect } = require("@playwright/test");
-const { ANON, H, makeUser, makeWritingStudent, loginCtx } = require("./helpers");
+const { ANON, H, uid, makeUser, makeWritingStudent, loginCtx } = require("./helpers");
 
 test.use({ storageState: ANON });
 
@@ -108,7 +108,7 @@ test("管理员接口：非管理员一律 403；未登录 401", async ({ playwr
 
 test("管理员：列表、按状态/角色/搜索/日期筛选、分页、统计；改状态和备注；校验；写审计日志", async ({ playwright, baseURL }) => {
   const { db } = require("../server/db");
-  const tag = "T" + Date.now().toString(36);
+  const tag = uid("T"); // 唯一：Chromium 和 WebKit 同时跑这条测试时，不能撞上同一个标记
   const s1 = await makeUser("student", "ntl1", "AP Biology"), sup = await makeUser("supervisor", "ntl2");
   const ins = db.prepare("INSERT INTO notes (account_id, username, role, direction, body, source, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
   // 管理员账号时区是温哥华（-8/-7）：2031-06-10 的 23:30 当地 = 2031-06-11T06:30Z
@@ -206,7 +206,7 @@ function parseCsv(text) {
 
 test("导出 CSV：指定日期范围和状态；中文不乱码（带 BOM）；时间按管理员时区；逗号、引号、换行正确转义；防公式注入；写审计日志", async ({ playwright, baseURL }) => {
   const { db } = require("../server/db");
-  const tag = "X" + Date.now().toString(36);
+  const tag = uid("X");
   const stu = await makeUser("student", "ntcsv", "AP Biology");
   const ins = db.prepare("INSERT INTO notes (account_id, username, role, direction, body, source, status, admin_reply, created_at, updated_at) VALUES (?, ?, 'student', 'apdemo', ?, '/apdemo', ?, ?, ?, ?)");
   const at = (iso) => new Date(iso).toISOString();
