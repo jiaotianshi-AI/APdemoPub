@@ -29,7 +29,7 @@
     }, function () { throw new Error("网络有问题，请稍后再试。"); });
   }
 
-  var state = { status: "", notes: [], total: 0, counts: {}, tz: "America/Vancouver", loading: false, confirmId: null };
+  var state = { status: "", notes: [], total: 0, counts: {}, tz: "America/Vancouver", loading: false, confirmId: null, open: {} };
 
   function fmtTime(iso) {
     try { return new Intl.DateTimeFormat("zh-CN", { timeZone: state.tz, dateStyle: "medium", timeStyle: "short" }).format(new Date(iso)); } catch (e) { return iso; }
@@ -61,21 +61,47 @@
     });
   }
 
+  // 每条意见默认折叠，只显示意见内容（最多两行）；点开才看到账号、时间、状态、备注
   function card(n) {
     var li = el("li", "note-card");
     li.setAttribute("data-id", String(n.id));
+    var open = !!state.open[n.id];
+    var bodyId = "nc-body-" + n.id;
+    var toggle = el("button", "nc-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+    toggle.setAttribute("aria-controls", bodyId);
+    toggle.appendChild(el("span", "nc-preview", n.text));
+    var chev = el("span", "nc-chev");
+    chev.setAttribute("aria-hidden", "true");
+    toggle.appendChild(chev);
+    li.appendChild(toggle);
+    li.classList.toggle("is-open", open);
+
+    var detail = el("div", "nc-body");
+    detail.id = bodyId;
+    detail.hidden = !open;
+    li.appendChild(detail);
+    toggle.addEventListener("click", function () {
+      var now = detail.hidden;
+      detail.hidden = !now;
+      state.open[n.id] = now;
+      toggle.setAttribute("aria-expanded", now ? "true" : "false");
+      li.classList.toggle("is-open", now);
+    });
+
     var head = el("div", "nc-head");
     var who = el("span", "nc-who", n.username + (n.accountDeleted ? "（账号已删除）" : ""));
     head.appendChild(who);
     head.appendChild(el("span", "nc-role", ROLE[n.role] || n.role));
     if (n.direction && DIR[n.direction]) head.appendChild(el("span", "nc-role", DIR[n.direction]));
-    li.appendChild(head);
+    detail.appendChild(head);
     var meta = el("div", "nc-meta");
     meta.appendChild(el("span", "", fmtTime(n.createdAt)));
     if (n.source) meta.appendChild(el("span", "", "来自 " + n.source));
     meta.appendChild(el("span", "", "#" + n.id));
-    li.appendChild(meta);
-    li.appendChild(el("p", "nc-text", n.text));
+    detail.appendChild(meta);
+    detail.appendChild(el("p", "nc-text", n.text));
 
     var ctl = el("div", "nc-ctl");
     var sl = el("label", "nc-label", "状态");
@@ -84,7 +110,7 @@
     STATUS.forEach(function (s) { var o = el("option", "", s[1]); o.value = s[0]; if (s[0] === n.status) o.selected = true; sel.appendChild(o); });
     sl.appendChild(sel);
     ctl.appendChild(sl);
-    li.appendChild(ctl);
+    detail.appendChild(ctl);
 
     var rl = el("label", "nc-label nc-reply-label", "备注（提意见的人能看到）");
     var ta = el("textarea", "nc-reply");
@@ -92,7 +118,7 @@
     ta.maxLength = 1000;
     ta.value = n.adminReply;
     rl.appendChild(ta);
-    li.appendChild(rl);
+    detail.appendChild(rl);
     var row = el("div", "nc-actions");
     var save = el("button", "btn small", "保存");
     save.type = "button";
@@ -103,7 +129,7 @@
     del.type = "button";
     del.setAttribute("aria-label", "删除：" + n.text.slice(0, 20));
     row.appendChild(save); row.appendChild(del); row.appendChild(msg);
-    li.appendChild(row);
+    detail.appendChild(row);
 
     function patch(data) {
       save.disabled = true; msg.textContent = "";

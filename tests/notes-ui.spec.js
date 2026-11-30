@@ -276,10 +276,23 @@ test("后台“意见与计划”：列表（账号、角色、时间、来源�
   await expect(page.locator("#list .note-card")).toHaveCount(3);
   await expect(page.locator("#summary")).toContainText("共 3 条");
   const first = page.locator("#list .note-card").first(); // 最新的在前
+  // 默认折叠：只看得到意见内容，账号、时间、状态、备注都收起来
+  await expect(first.locator(".nc-preview")).toHaveText(`${prefix} 能不能导出`);
+  await expect(first.locator(".nc-toggle")).toHaveAttribute("aria-expanded", "false");
+  await expect(first.locator(".nc-body")).toBeHidden();
+  for (const sel of [".nc-who", ".nc-meta", ".nc-status", ".nc-reply"]) await expect(first.locator(sel), sel).toBeHidden();
+  await expect(first.locator(".nc-toggle")).toBeVisible();
+  // 展开：账号、角色、时间、来源、状态、备注
+  await first.locator(".nc-toggle").click();
+  await expect(first.locator(".nc-toggle")).toHaveAttribute("aria-expanded", "true");
   await expect(first.locator(".nc-text")).toHaveText(`${prefix} 能不能导出`);
   await expect(first.locator(".nc-role").first()).toHaveText("督导者");
   await expect(first.locator(".nc-meta")).toContainText("来自 /supervisor");
+  await expect(first.locator(".nc-status")).toBeVisible();
+  await first.locator(".nc-toggle").click(); // 再点收起
+  await expect(first.locator(".nc-body")).toBeHidden();
   const second = page.locator("#list .note-card").nth(1);
+  await second.locator(".nc-toggle").click();
   await expect(second.locator(".nc-who")).toHaveText(u1.username);
   await expect(second.locator(".nc-role")).toHaveText(["学生", "AP 自学"]);
   // 状态页签
@@ -299,6 +312,7 @@ test("后台“意见与计划”：列表（账号、角色、时间、来源�
   await expect(page.locator("#list .note-card")).toHaveCount(3);
   // 改状态：选择后立即保存；写备注点保存
   const card = page.locator("#list .note-card", { hasText: `${prefix} 按钮太小` });
+  await card.locator(".nc-toggle").click();
   await card.locator(".nc-status").selectOption("doing");
   await expect(card.locator(".nc-msg")).toHaveText("已保存");
   await card.locator(".nc-reply").fill("下周改");
@@ -307,6 +321,7 @@ test("后台“意见与计划”：列表（账号、角色、时间、来源�
   const row = db.prepare("SELECT status, admin_reply FROM notes WHERE body = ?").get(`${prefix} 按钮太小`);
   expect(row).toEqual({ status: "doing", admin_reply: "下周改" });
   // 删除（有确认）
+  await expect(card.locator(".nc-toggle")).toHaveAttribute("aria-expanded", "true"); // 保存之后仍然展开
   await card.getByRole("button", { name: /^删除：/ }).click();
   await expect(page.locator("#confirm-message")).toContainText(u1.username);
   await page.click("#confirm-cancel");
@@ -355,6 +370,7 @@ test("后台页面：手机竖屏无横向滚动；无障碍（axe）；触控�
   await page.goto("/admin/notes");
   await page.fill("#q", prefix);
   await expect(page.locator("#list .note-card")).toHaveCount(3);
+  await page.locator("#list .note-card").first().locator(".nc-toggle").click(); // 一条展开、其余折叠，两种状态都检查
   const sw = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
   expect(sw[0]).toBeLessThanOrEqual(sw[1]);
   const res = await new AxeBuilder({ page }).analyze();
