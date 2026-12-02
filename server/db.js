@@ -311,6 +311,56 @@ CREATE INDEX IF NOT EXISTS idx_notes_account ON notes (account_id);
 CREATE INDEX IF NOT EXISTS idx_notes_status ON notes (status);
 `);
 if (startVersion < 10) db.exec('PRAGMA user_version = 10');
+// 11 = 每日一题（AP 板块）：每个学生一份题库（题目 PDF + 判分标准 PDF + Unit/知识点标签）、出题日程、每天推给学生的题和作答、评分
+db.exec(`
+CREATE TABLE IF NOT EXISTS dq_settings (
+  student_id INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+  time_of_day TEXT NOT NULL,              -- 'HH:MM'，学生所在时区的当地时间；到点之后才推当天的题
+  days INTEGER NOT NULL DEFAULT 127,      -- 星期位图：bit0=周一 … bit6=周日
+  paused INTEGER NOT NULL DEFAULT 0,
+  units TEXT NOT NULL DEFAULT '',         -- 出题范围：逗号分隔的 Unit 号（如 '1,2'）；空 = 全部
+  start_date TEXT NOT NULL,               -- 生效起始日（学生当地日期）
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS dq_questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  unit INTEGER CHECK (unit IS NULL OR unit BETWEEN 1 AND 8),
+  tags TEXT NOT NULL DEFAULT '[]',        -- 知识点标签（JSON 数组）
+  difficulty INTEGER NOT NULL DEFAULT 2 CHECK (difficulty BETWEEN 1 AND 3),
+  question_file_id INTEGER NOT NULL REFERENCES files(id),
+  rubric_file_id INTEGER NOT NULL REFERENCES files(id),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dq_questions_student ON dq_questions (student_id);
+CREATE TABLE IF NOT EXISTS dq_assignments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  question_id INTEGER NOT NULL REFERENCES dq_questions(id) ON DELETE CASCADE,
+  assigned_day TEXT NOT NULL,             -- 推出这道题的那天（学生当地日期）；每天最多推一道
+  assigned_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'submitted', 'graded')),
+  answer_text TEXT NOT NULL DEFAULT '',
+  answer_file_id INTEGER REFERENCES files(id) ON DELETE SET NULL,
+  submitted_at TEXT,
+  ai_score INTEGER CHECK (ai_score IS NULL OR ai_score BETWEEN 1 AND 5),
+  ai_feedback TEXT NOT NULL DEFAULT '',
+  ai_model TEXT,
+  ai_error TEXT NOT NULL DEFAULT '',
+  ai_tries INTEGER NOT NULL DEFAULT 0,
+  score INTEGER CHECK (score IS NULL OR score BETWEEN 1 AND 5),   -- 最终评分：督导者改过就以督导者的为准，否则用 AI 的
+  score_by TEXT NOT NULL DEFAULT '',      -- 'ai' | 'supervisor'
+  comment TEXT NOT NULL DEFAULT '',
+  rubric_released INTEGER NOT NULL DEFAULT 0,  -- 督导者放开后，学生才能看判分标准（参考答案）
+  graded_at TEXT,
+  UNIQUE (student_id, question_id),
+  UNIQUE (student_id, assigned_day)
+);
+CREATE INDEX IF NOT EXISTS idx_dq_assign_student ON dq_assignments (student_id, assigned_day);
+`);
+if (startVersion < 11) db.exec('PRAGMA user_version = 11');
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 
 // 事务辅助：fn 抛异常则回滚
