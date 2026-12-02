@@ -91,10 +91,85 @@
           <p id="w-records-msg" class="msg" role="status" hidden></p>
         </details>
       </div>
+
+      <!-- AP 板块的学生：每日一题（日程和范围、题库、作答记录） -->
+      <div id="daily-area" hidden>
+        <p id="d-banner" class="care-banner" role="status" hidden></p>
+        <details class="panel-block" id="d-sched-panel">
+          <summary><h2 id="d-sched-title">每日一题设置</h2><span class="panel-sum" id="d-sched-sum"></span></summary>
+          <p class="hint">每天自动给孩子推一道题库里还没做过的题（先随机选）。没做完的题会一直保留，孩子做完之前不会推新的；每天最多推一道。</p>
+          <form id="d-sched-form" novalidate>
+            <div class="field">
+              <label for="d-time">每天推题的时间</label>
+              <input id="d-time" type="time" required>
+              <span class="hint">按学生所在时区的当地时间；到这个时间之后，孩子打开页面才会看到当天的题。</span>
+            </div>
+            <fieldset class="w-days">
+              <legend>重复</legend>
+              <div id="d-days" class="day-row"></div>
+              <div class="day-quick">
+                <button type="button" class="btn" id="d-days-all">每天</button>
+                <button type="button" class="btn" id="d-days-weekdays">仅工作日</button>
+              </div>
+            </fieldset>
+            <fieldset class="w-days">
+              <legend>出题范围（Unit）</legend>
+              <div id="d-units" class="day-row"></div>
+              <span class="hint">一个都不选 = AP Biology 全部。选了之后只会从这些 Unit 的题里选。</span>
+            </fieldset>
+            <div class="field consent"><label><input id="d-paused" type="checkbox"> 暂停每日一题</label></div>
+            <p id="d-sched-msg" class="msg" role="status" hidden></p>
+            <button type="submit" class="btn primary" id="d-sched-save">保存设置</button>
+          </form>
+        </details>
+
+        <details class="panel-block" id="d-bank-panel">
+          <summary><h2 id="d-bank-title">每日一题题库</h2><span class="panel-sum" id="d-bank-sum"></span></summary>
+          <p class="hint">每个孩子一份。每道题需要两个 PDF：题目（孩子能看到）和判分标准（孩子看不到，AI 判分和你评分时用）。Unit 和知识点标签用来以后分析孩子哪里薄弱。</p>
+          <p id="d-remaining" class="remaining" role="status"></p>
+          <ul id="d-questions" class="prompt-list"></ul>
+          <form id="d-q-form" class="prompt-form" novalidate>
+            <h3 id="d-q-form-title">添加题目</h3>
+            <div class="field"><label for="d-q-title">题目名称</label><input id="d-q-title" type="text" maxlength="120" autocomplete="off"></div>
+            <div class="row">
+              <div class="field"><label for="d-q-unit">Unit</label>
+                <select id="d-q-unit"><option value="">（不指定）</option></select></div>
+              <div class="field"><label for="d-q-diff">难度</label>
+                <select id="d-q-diff"><option value="1">基础</option><option value="2" selected>中等</option><option value="3">较难</option></select></div>
+            </div>
+            <div class="field"><label for="d-q-tags">知识点标签（用逗号分隔，最多 8 个）</label><input id="d-q-tags" type="text" autocomplete="off" placeholder="例如：信号转导, 细胞周期"></div>
+            <div class="field" id="d-q-files">
+              <label for="d-q-qfile">题目 PDF</label><input id="d-q-qfile" type="file" accept="application/pdf,.pdf">
+              <label for="d-q-rfile">判分标准 PDF</label><input id="d-q-rfile" type="file" accept="application/pdf,.pdf">
+            </div>
+            <p id="d-q-msg" class="msg" role="status" hidden></p>
+            <button type="submit" class="btn primary" id="d-q-save">添加题目</button>
+            <button type="button" class="btn" id="d-q-cancel" hidden>取消修改</button>
+          </form>
+        </details>
+
+        <details class="panel-block" id="d-records-panel">
+          <summary><h2 id="d-records-title">每日一题记录</h2><span class="panel-sum" id="d-records-sum"></span></summary>
+          <p class="hint">点一条可以看孩子的答案、AI 的评分和反馈。AI 的分数只是建议，你可以改，孩子能看到最终的分数。</p>
+          <ul id="d-records" class="record-list"></ul>
+          <p id="d-records-empty" class="muted" hidden>还没有记录。</p>
+        </details>
+      </div>
     </section>
   </main>
 
   <!-- 新建 / 修改测试 -->
+
+  <dialog id="d-dialog" aria-labelledby="d-dlg-title">
+    <h2 id="d-dlg-title">每日一题</h2>
+    <div id="d-dlg-body"></div>
+    <p id="d-dlg-msg" class="msg" role="status" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn" id="d-dlg-close">关闭</button>
+      <button type="button" class="btn primary" id="d-dlg-save">保存评分</button>
+    </div>
+  </dialog>
+
   <dialog id="test-dialog" aria-labelledby="test-title">
     <form id="test-form" novalidate>
       <h2 id="test-title">新建测试</h2>
@@ -217,6 +292,7 @@
 
   <script src="/assets/js/page-common.js"></script>
   <script src="/assets/js/supervisor.js"></script>
+  <script src="/assets/js/supervisor-daily.js"></script>
   <script src="/assets/js/note-fab.js"></script>
 </body>
 </html>

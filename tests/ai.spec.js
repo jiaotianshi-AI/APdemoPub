@@ -1512,3 +1512,79 @@ test("写作页（界面）：第一轮后还没回答问题就点“I'm done”
   await expect(page.locator("#essay")).toHaveCount(0);
   await admin.dispose();
 });
+
+/* ================= 每日一题：提交后自动 AI 评分 ================= */
+async function dailyScenario(playwright, baseURL, answer) {
+  const sup = await makeUser("supervisor", "dqaisup");
+  const stu = await makeUser("student", "dqaistu", "AP Biology");
+  linkSupervisor(sup.id, stu.id);
+  const s = await loginCtx(playwright, baseURL, sup.username);
+  const t = await loginCtx(playwright, baseURL, stu.username);
+  const q = await uploadPdf(s, "q.pdf", "DAILY-QUESTION-PDF explain"), r = await uploadPdf(s, "r.pdf", "DAILY-RUBRIC-PDF award points");
+  await s.post(`/api/supervisor/daily/students/${stu.id}/questions`, { headers: H, data: { title: "每日题", unit: 2, tags: ["a"], difficulty: 2, questionFileId: q.id, rubricFileId: r.id } });
+  await s.put(`/api/supervisor/daily/students/${stu.id}/settings`, { headers: H, data: { time: "00:00", days: 127, paused: false, units: [] } });
+  const cur = (await (await t.get("/api/student/daily")).json()).current;
+  await t.put(`/api/student/daily/${cur.id}/answer`, { headers: H, data: { text: answer } });
+  return { sup, stu, s, t, id: cur.id };
+}
+const dget = async (t, id) => (await (await t.get(`/api/student/daily/${id}`)).json()).assignment;
+const dwait = async (t, id, status) => { for (let i = 0; i < 50; i++) { const a = await dget(t, id); if (a.status === status) return a; await new Promise((r) => setTimeout(r, 100)); } return dget(t, id); };
+
+test("每日一题：提交后后台自动 AI 评分（题目、答案、判分标准都发给 AI），学生看到分数和反馈；督导者改分以督导者为准", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const d = await dailyScenario(playwright, baseURL, "My answer SCORE=4 about EGFR");
+  const sub = await d.t.post(`/api/student/daily/${d.id}/submit`, { headers: H, data: {} });
+  expect(sub.status()).toBe(200);
+  const a = await dwait(d.t, d.id, "graded");
+  expect([a.status, a.score, a.scoreBy]).toEqual(["graded", 4, "ai"]);
+  expect(a.feedback).toContain("模拟反馈");
+  const rq = await reqs(request);
+  const call = rq.find((x) => x.blocks && x.blocks.some((b) => b.text && b.text.includes("SCORE=4")));
+  expect(call).toBeTruthy();
+  const docs = call.blocks.filter((b) => b.type === "document").map((b) => b.text);
+  expect(docs.some((t) => t.includes("DAILY-QUESTION-PDF"))).toBe(true);
+  expect(docs.some((t) => t.includes("DAILY-RUBRIC-PDF"))).toBe(true);
+  // 请求里没有学生的账号名
+  expect(JSON.stringify(call)).not.toContain(d.stu.username);
+  // 督导者看到 AI 评分和反馈
+  const sv = (await (await d.s.get(`/api/supervisor/daily/assignments/${d.id}`)).json()).assignment;
+  expect([sv.aiScore, sv.aiTries, sv.aiConfigured, sv.aiError]).toEqual([4, 1, true, ""]);
+  // 督导者改分：以督导者的为准；再次 AI 评分不覆盖
+  await d.s.put(`/api/supervisor/daily/assignments/${d.id}/grade`, { headers: H, data: { score: 2, comment: "c", rubricReleased: false } });
+  const re = await d.s.post(`/api/supervisor/daily/assignments/${d.id}/ai`, { headers: H, data: {} });
+  expect(re.status()).toBe(200);
+  const a2 = await dget(d.t, d.id);
+  expect([a2.score, a2.scoreBy]).toEqual([2, "supervisor"]);
+  expect((await (await d.s.get(`/api/supervisor/daily/assignments/${d.id}`)).json()).assignment.aiTries).toBe(2);
+  // 清除督导者评分 → 退回 AI 的分数
+  await d.s.put(`/api/supervisor/daily/assignments/${d.id}/grade`, { headers: H, data: { score: null, comment: "", rubricReleased: false } });
+  expect([(await dget(d.t, d.id)).score, (await dget(d.t, d.id)).scoreBy]).toEqual([4, "ai"]);
+  await admin.dispose();
+});
+
+test("每日一题：AI 失败（密钥无效）→ 保持“已提交，待评分”，记录原因；修好后督导者可重试；次数有上限", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin, { apiKey: BAD_KEY });
+  const d = await dailyScenario(playwright, baseURL, "answer SCORE=5");
+  await d.t.post(`/api/student/daily/${d.id}/submit`, { headers: H, data: {} });
+  await new Promise((r) => setTimeout(r, 800));
+  const a = await dget(d.t, d.id);
+  expect([a.status, a.score]).toEqual(["submitted", null]);
+  const { db } = require("../server/db");
+  await expect.poll(() => db.prepare("SELECT ai_error FROM dq_assignments WHERE id = ?").get(d.id).ai_error).not.toBe("");
+  expect((await d.s.post(`/api/supervisor/daily/assignments/${d.id}/ai`, { headers: H, data: {} })).status()).toBeGreaterThanOrEqual(400); // 还是失败
+  await configure(admin, { apiKey: KEY });
+  const ok = await d.s.post(`/api/supervisor/daily/assignments/${d.id}/ai`, { headers: H, data: {} });
+  expect(ok.status(), await ok.text()).toBe(200);
+  const done = await dget(d.t, d.id);
+  expect([done.status, done.score]).toEqual(["graded", 5]);
+  // 次数上限：用满后不再调用 AI
+  db.prepare("UPDATE dq_assignments SET ai_tries = 10 WHERE id = ?").run(d.id);
+  await resetMock(request);
+  const lim = await d.s.post(`/api/supervisor/daily/assignments/${d.id}/ai`, { headers: H, data: {} });
+  expect(lim.status()).toBeGreaterThanOrEqual(400);
+  expect((await reqs(request)).length).toBe(0);
+  await admin.dispose();
+});

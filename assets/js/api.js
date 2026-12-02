@@ -97,6 +97,16 @@
         }, function () { return fail("NETWORK", "Network error"); })
         .then(function (data) { return { serverNow: data.serverNow, assessments: data.assessments }; });
     },
+    // 每日一题：今天的题和状态（第一次打开时服务器按日程推出）
+    getDaily: function () {
+      if (isRemote()) return notImplemented("getDaily")();
+      return fetch(new URL("api/student/daily", document.baseURI).href, { cache: "no-store", credentials: "same-origin" })
+        .then(function (res) {
+          if (res.status === 401) { window.location.href = "/login"; return fail("UNAUTHENTICATED", "Please sign in."); }
+          if (!res.ok) return fail("HTTP_" + res.status, "Failed to load daily question");
+          return res.json().catch(function () { return fail("BAD_DATA", "Invalid JSON"); });
+        }, function () { return fail("NETWORK", "Network error"); });
+    },
     getQaDemo: function () { return listItems("qa.sample.json", "getQaDemo"); },
     getCurrentUser: function () {
       if (isRemote()) return Promise.resolve(null);

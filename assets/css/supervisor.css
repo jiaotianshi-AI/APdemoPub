@@ -294,3 +294,30 @@ details.panel-block > summary h2 { margin: 0; }
 .panel-sum .low { color: var(--c-danger); font-weight: 600; }
 details.panel-block[open] > summary { margin-bottom: 6px; }
 @media (prefers-reduced-motion: reduce) { details.panel-block > summary::after { transition: none; } }
+
+/* ---------- 每日一题面板（AP 学生） ---------- */
+#daily-area .panel-block { margin-top: 18px; padding: 14px 16px; border: 1px solid var(--c-border); border-radius: 12px; }
+#daily-area .panel-block > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 44px; }
+#daily-area .panel-block > summary::-webkit-details-marker { display: none; }
+#daily-area .panel-block > summary h2 { font-size: 1.125rem; margin: 0; }
+#daily-area .panel-sum { color: var(--c-muted); font-size: 0.9375rem; display: inline-flex; flex-wrap: wrap; gap: 4px 12px; }
+#daily-area .panel-sum .low { color: var(--c-danger); font-weight: 600; }
+#d-questions .prompt-item a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+.record-btn { width: 100%; display: grid; grid-template-columns: 4.5em minmax(0, 1fr) auto; align-items: center; gap: 8px; text-align: left; border-radius: 12px; }
+.record-btn .r-day { color: var(--c-muted); }
+.record-btn .r-title { font-weight: 600; word-break: break-word; }
+.record-item { margin-top: 8px; }
+#d-dialog { width: min(680px, calc(100% - 32px)); }
+.d-row { margin: 6px 0; }
+.d-label { margin: 14px 0 4px; font-weight: 700; }
+.d-answer { margin: 0; padding: 10px 12px; white-space: pre-wrap; word-break: break-word; line-height: 1.55; background: #f8fafc; border: 1px solid var(--c-border); border-radius: 10px; }
+.d-ai { margin-top: 6px; }
+.d-ai-score { margin: 0 0 4px; font-weight: 700; color: var(--c-primary-dark); }
+#d-dialog textarea, #d-dialog select { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid #94a3b8; border-radius: 10px; background: #ffffff; }
+#d-dialog select { min-height: 44px; }
+#daily-area select, #daily-area input[type="text"] { width: 100%; min-height: 44px; font: inherit; padding: 0 12px; border: 1px solid #94a3b8; border-radius: 10px; background: #ffffff; }
+@media (max-width: 640px) {
+  #daily-area .panel-block { margin-top: 12px; padding: 12px; }
+  #d-questions .prompt-item .btn { flex: 1 1 0; }
+  #d-dialog { width: calc(100% - 16px); }
+}

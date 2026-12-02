@@ -28,7 +28,8 @@
 .upload { margin-top: 12px; padding: 12px; border: 1px dashed #94a3b8; border-radius: 12px; }
 .upload p { margin: 0 0 8px; }
 .upload .file-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.upload input[type=file] { max-width: 100%; }
+.upload input[type=file] { max-width: 100%; min-height: 44px; font: inherit; }
+.upload input[type=file]::file-selector-button { min-height: 40px; margin-right: 10px; padding: 0 14px; border: 1px solid var(--c-primary); border-radius: 20px; background: var(--c-card); color: var(--c-primary-dark); font: inherit; font-weight: 600; cursor: pointer; }
 .actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 .actions .btn { min-height: 48px; }
 .msg { margin-top: 10px; }

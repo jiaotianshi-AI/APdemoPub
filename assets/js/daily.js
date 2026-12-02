@@ -124,7 +124,7 @@
       return;
     }
     card.appendChild(el("p", "q-title", a.title));
-    card.appendChild(metaList(a, a.status !== "open"));
+    card.appendChild(metaList(a, false));
     var openLink = el("a", "open-q", T().open); openLink.href = a.question.url; openLink.target = "_blank"; openLink.rel = "noopener noreferrer";
     card.appendChild(openLink);
     if (a.status === "open") renderAnswerForm(card, a);
@@ -140,7 +140,7 @@
     var st = el("span", "", state.saveState === "saving" ? T().saving : state.saveState === "fail" ? T().saveFail : state.saveState === "saved" ? T().saved : ""); st.id = "save-state";
     var cnt = el("span", "", fill(T().count, { n: Array.from(ta.value).length, max: MAX })); cnt.id = "count"; cnt.setAttribute("aria-hidden", "true");
     meta.appendChild(st); meta.appendChild(cnt);
-    ta.addEventListener("input", function () { a.answerText = ta.value; cnt.textContent = fill(T().count, { n: Array.from(ta.value).length, max: MAX }); scheduleSave(a); });
+    ta.addEventListener("input", function () { a.answerText = ta.value; if (state.msg) setMsg(""); cnt.textContent = fill(T().count, { n: Array.from(ta.value).length, max: MAX }); scheduleSave(a); });
     card.appendChild(lab); card.appendChild(ta); card.appendChild(meta);
 
     var up = el("div", "upload");
@@ -268,7 +268,7 @@
       det.appendChild(body);
       function load() {
         request("GET", "/api/student/daily/" + h.id).then(function (r) {
-          clear(body); body.appendChild(metaList(r.assignment, true)); body.appendChild(resultBlock(r.assignment, false));
+          clear(body); body.appendChild(metaList(r.assignment, false)); body.appendChild(resultBlock(r.assignment, false));
         }, function (e) { clear(body); body.appendChild(el("p", "msg error", errText(e))); });
       }
       det.addEventListener("toggle", function () { state.expanded[h.id] = det.open; if (det.open && !body.firstChild) load(); });

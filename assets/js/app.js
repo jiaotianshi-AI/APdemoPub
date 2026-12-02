@@ -9,6 +9,7 @@
   var YT_ID = /^[A-Za-z0-9_-]{6,20}$/;
   var state = {
     progress: { status: "loading" },
+    daily: { status: "loading" },
     sites: { status: "loading" },
     videos: { status: "loading" },
     qa: { status: "loading" }
@@ -157,6 +158,33 @@
       right.appendChild(acts);
       wrap.appendChild(right);
       host.appendChild(wrap);
+    });
+  }
+
+  /* ---------- 每日一题（入口卡片：今天的状态 + 去做题） ---------- */
+  function renderDaily() {
+    safeRender("daily-body", function (host, d) {
+      var a = d.current;
+      var row = el("div", "daily-row");
+      var text = el("div", "daily-text");
+      var line, btn = null;
+      if (a && a.status === "open") { line = t("daily.todo"); btn = t("daily.go"); }
+      else if (a && a.status === "submitted") { line = t("daily.waiting"); btn = t("daily.view"); }
+      else if (a && a.status === "graded") { line = t("daily.score", { score: a.score }); btn = t("daily.view"); }
+      else line = t("daily.state." + d.state, { time: d.time || "", date: d.startDate || "" });
+      var p = el("p", "daily-line", line);
+      p.id = "daily-line";
+      text.appendChild(p);
+      if (a) text.appendChild(el("p", "daily-sub", a.title));
+      if (d.week && d.week.count > 0) text.appendChild(el("p", "daily-sub", t("daily.week", { n: d.week.count })));
+      row.appendChild(text);
+      if (btn) {
+        var go = el("a", "card-btn primary", btn);
+        go.href = "/apdemo/daily?lang=" + i18n.getLang();
+        go.id = "daily-go";
+        row.appendChild(go);
+      }
+      host.appendChild(row);
     });
   }
 
@@ -568,6 +596,7 @@
     renderBrand();
     markLangButtons();
     renderProgress();
+    renderDaily();
     renderSites();
     renderVideos();
     renderQa();
@@ -616,6 +645,7 @@
       return { progress: r[0], assessment: r[1] };
     });
     api.getCurrentUser().then(function (u) { state.user = u; renderUser(); });
+    load("daily", api.getDaily());
     load("sites", api.getSites());
     load("videos", api.getVideos());
     load("qa", api.getQaDemo());
