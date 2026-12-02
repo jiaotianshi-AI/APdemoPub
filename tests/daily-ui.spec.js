@@ -42,6 +42,12 @@ test("学生首页：每日一题入口卡片随状态变化（还没设置 / �
   await page.goto("/apdemo?lang=zh");
   await expect(page.locator("#daily-line")).toHaveText("今天的题还没做完");
   await expect(page.locator("#daily-go")).toHaveText("马上做题");
+  await shot(page, "home-zh");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.reload();
+  await expect(page.locator("#daily-go")).toBeVisible();
+  await shot(page, "home-mobile-zh");
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/apdemo?lang=en");
   await expect(page.locator("#daily-line")).toHaveText("Today's question is waiting");
   await expect(page.locator("#daily-go")).toHaveText("Start now");
