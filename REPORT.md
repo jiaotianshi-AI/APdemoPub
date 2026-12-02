@@ -233,3 +233,10 @@
 - **删除了“角色”筛选**（界面和接口都去掉了；展开的意见里仍然显示这条意见是哪类账号提的）。“更多筛选”里现在是：关键词、日期范围、导出 CSV、清除筛选。
 - 测试里又发现一处无障碍问题：“更多筛选”按钮上有数字时，读屏名称和可见文字对不上，已改成数字和说明分开。
 - 测试：全部通过（Chromium + WebKit，555 项）。
+
+## 27. 每日一题（第一步）
+
+- 新增 `server/daily.js`（日程判断、随机选题、AI 判分）、`routes-daily.js`（学生接口）、`routes-supervisor-daily.js`（督导者接口）；页面 `pages/daily.html`、`assets/js/daily.js`、`assets/js/supervisor-daily.js`。
+- 保守决定：每个学生一份题库；同一时间最多一道未完成的题、每天最多推一道；AI 评分次数每道最多 10 次；督导者评分优先于 AI；做题期间不显示知识点标签；判分标准默认不给学生。
+- 测试：`tests/daily-api.spec.js`、`tests/daily-ui.spec.js`，AI 自动评分用例在 `tests/ai.spec.js`（模拟 AI）；迁移测试更新为 v11。
+- 未验证：真实 AI 服务商对这类题目的评分质量；真实手机上传手写 PDF。
