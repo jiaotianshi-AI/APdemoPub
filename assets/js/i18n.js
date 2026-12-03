@@ -27,6 +27,7 @@
 
       "refs.title": "关联网站",
 
+      "mod.weekly.title": "每周一测",
       "mod.daily.title": "每日一题",
       "mod.daily.tagline": "每天一道题，稳步提高",
       "daily.todo": "今天的题还没做完",
@@ -177,6 +178,7 @@
 
       "refs.title": "References",
 
+      "mod.weekly.title": "Weekly Test",
       "mod.daily.title": "Daily Question",
       "mod.daily.tagline": "One question a day, steady progress",
       "daily.todo": "Today's question is waiting",

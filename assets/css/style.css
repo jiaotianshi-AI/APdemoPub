@@ -65,7 +65,8 @@ a { color: var(--c-primary); }
 .module-primary .module-title { font-size: 1.75rem; color: var(--c-primary-dark); }
 .module-primary .tagline { font-size: 1.0625rem; color: var(--c-text); margin-top: 4px; }
 .module-primary .module-body { margin-top: 32px; }
-.progress-layout { display: grid; grid-template-columns: 1.5fr 1fr; gap: 32px; align-items: stretch; }
+.progress-layout { display: flex; flex-direction: column; gap: 24px; }
+.progress-boxes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: stretch; }
 .progress-main { display: flex; flex-direction: column; gap: 24px; }
 .kv-label { font-size: 0.9375rem; font-weight: 600; color: var(--c-muted); }
 .kv-value { font-size: 1.375rem; font-weight: 600; margin-top: 4px; }
@@ -73,7 +74,10 @@ a { color: var(--c-primary); }
 .percent-num { font-size: 3.25rem; line-height: 1; font-weight: 800; color: var(--c-primary); }
 .bar { margin-top: 12px; height: 26px; border-radius: 13px; background: var(--c-primary-track); overflow: hidden; }
 .bar-fill { height: 100%; width: 0; border-radius: 13px; background: var(--c-primary); transition: width 0.4s ease; }
-.assessment { display: flex; flex-direction: column; justify-content: center; gap: 10px; padding: 22px 24px; border-radius: 14px; background: #ffffff; border: 1px solid var(--c-primary-track); }
+.assessment { display: flex; flex-direction: column; justify-content: flex-start; gap: 10px; }
+/* 两个高亮方框：每日一题、每周一测 */
+.focus-box { padding: 18px 22px; border-radius: 14px; background: #ffffff; border: 2px solid var(--c-primary); box-shadow: 0 4px 14px rgba(29, 78, 216, 0.12); }
+.box-title { margin: 0; font-size: 1.25rem; color: var(--c-primary-dark); }
 .assessment-time { font-size: 1.5rem; line-height: 1.3; font-weight: 700; color: var(--c-text); }
 .status-badge { align-self: flex-start; padding: 8px 16px; border-radius: 20px; font-size: 1.0625rem; line-height: 1.35; font-weight: 700; text-wrap: balance; word-break: keep-all; }
 .status-badge.is-upcoming { background: var(--c-primary); color: #ffffff; }
@@ -81,12 +85,11 @@ a { color: var(--c-primary); }
 .status-badge.is-ready { background: #166534; color: #ffffff; }
 
 /* ---------- 每日一题（并入“进度和测试”卡片） ---------- */
-.daily-block { padding-top: 18px; border-top: 1px solid var(--c-primary-track); }
-.daily-title { margin: 0; font-size: 1.125rem; color: var(--c-primary-dark); }
+.daily-block { display: flex; flex-direction: column; }
 .daily-tag { margin: 2px 0 0; font-size: 0.875rem; color: var(--c-muted); }
 .daily-body { margin-top: 10px; }
-.daily-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
-.daily-text { min-width: 0; flex: 1 1 200px; }
+.daily-row { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.daily-text { min-width: 0; }
 .daily-line { margin: 0; font-size: 1.0625rem; font-weight: 700; color: var(--c-text); }
 .daily-sub { margin: 2px 0 0; font-size: 0.9375rem; color: var(--c-muted); }
 @media (max-width: 899px) { .daily-row .card-btn { width: 100%; } }
@@ -141,18 +144,13 @@ a { color: var(--c-primary); }
 .yt-link { display: inline-flex; align-items: center; min-height: 44px; margin-top: 8px; font-weight: 600; }
 
 /* ---------- 响应式 ---------- */
-/* ---------- 进度和测试卡片：宽屏下更紧凑 ----------
-   “阶段测试时间”面板上移到右上角，与标题、副标题、进度并排（让 .module-body 和 .progress-layout 不产生自己的盒子，
-   它们的子元素直接成为卡片网格的格子）。窄屏（<900px）仍然是单列，不受影响。 */
+/* ---------- 进度和测试卡片：宽屏下更紧凑 ---------- */
 @media (min-width: 900px) {
-  .module-primary { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); column-gap: 32px; row-gap: 0; padding: 26px 32px 28px; align-content: start; }
-  .module-primary .module-body, .module-primary .progress-layout { display: contents; }
-  .module-primary .exam-banner { grid-column: 1 / -1; grid-row: 1; margin-bottom: 14px; }
-  .module-primary .module-title { grid-column: 1; grid-row: 2; font-size: 1.625rem; }
-  .module-primary .tagline { grid-column: 1; grid-row: 3; }
-  .module-primary .progress-main { grid-column: 1; grid-row: 4; margin-top: 18px; gap: 14px; }
-  .module-primary .assessment { grid-column: 2; grid-row: 2 / span 3; align-self: start; padding: 18px 22px; }
-  .module-primary .module-body > p:not(.exam-banner) { grid-column: 1 / -1; grid-row: 4; margin-top: 16px; }
+  .module-primary { padding: 26px 32px 28px; }
+  .module-primary .module-title { font-size: 1.625rem; }
+  .module-primary .module-body { margin-top: 18px; }
+  .progress-layout { gap: 18px; }
+  .progress-main { gap: 14px; }
   .module-primary .percent-num { font-size: 2.75rem; }
   .module-primary .bar { margin-top: 8px; height: 24px; border-radius: 12px; }
   .module-primary .bar-fill { border-radius: 12px; }
@@ -166,7 +164,9 @@ a { color: var(--c-primary); }
   .module-primary { padding: 20px; }
   .qa-layout { grid-template-columns: 1fr; }
   .module-primary .module-title { font-size: 1.5rem; }
-  .progress-layout { grid-template-columns: 1fr; gap: 20px; }
+  .progress-layout { gap: 20px; }
+  .progress-boxes { grid-template-columns: 1fr; gap: 16px; }
+  .focus-box { padding: 16px 18px; }
   .percent-num { font-size: 2.25rem; }
   .bar { height: 22px; }
   .aux { grid-template-columns: 1fr; }

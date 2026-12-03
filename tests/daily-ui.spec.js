@@ -43,6 +43,12 @@ test("学生首页：每日一题入口卡片随状态变化（还没设置 / �
   await page.goto("/apdemo?lang=zh");
   await expect(page.locator("#daily-line")).toHaveText("今天的题还没做完");
   await expect(page.locator("#daily-go")).toHaveText("马上做题");
+  // 安排一场测试，截图里能看到进度条和“每周一测”的内容
+  const mk = await s.post("/api/supervisor/assessments", { headers: H, data: { studentIds: [stu.id], scheduledWall: "2031-03-15T15:00", subject: "AP Biology", unit: "Review", unitStartDate: "2026-11-01", questionFileIds: [(await uploadPdf(s, "t.pdf", "T")).id] } });
+  expect(mk.status()).toBe(201);
+  await page.goto("/apdemo?lang=zh");
+  await expect(page.locator(".percent-num")).toBeVisible();
+  await expect(page.locator("#h-weekly")).toHaveText("每周一测");
   await shot(page, "home-zh");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();

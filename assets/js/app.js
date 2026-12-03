@@ -125,20 +125,24 @@
         pw.appendChild(bar);
         left.appendChild(pw);
       }
-      // 每日一题：并入“进度和测试”卡片，放在学习进度下面
-      var dq = el("div", "daily-block");
+      // 下半部分：左 = 每日一题，右 = 每周一测（两个高亮方框）
+      var boxes = el("div", "progress-boxes");
+      var dq = el("div", "daily-block focus-box");
       dq.id = "daily-block";
-      var dqh = el("h3", "daily-title", t("mod.daily.title"));
+      var dqh = el("h3", "box-title", t("mod.daily.title"));
       dqh.id = "h-daily";
       dq.appendChild(dqh);
       dq.appendChild(el("p", "daily-tag", t("mod.daily.tagline")));
       var dqb = el("div", "daily-body");
       dqb.id = "daily-body";
       dq.appendChild(dqb);
-      left.appendChild(dq);
+      boxes.appendChild(dq);
       wrap.appendChild(left);
 
-      var right = el("div", "assessment");
+      var right = el("div", "assessment focus-box");
+      var wkh = el("h3", "box-title", t("mod.weekly.title"));
+      wkh.id = "h-weekly";
+      right.appendChild(wkh);
       right.appendChild(el("div", "kv-label", t("progress.assessmentTime")));
       if (asm) {
         right.appendChild(el("div", "assessment-time", formatDate(asm.scheduledAt, asm.timezone, i18n.getLang())));
@@ -167,7 +171,8 @@
       all.addEventListener("click", openTests);
       acts.appendChild(all);
       right.appendChild(acts);
-      wrap.appendChild(right);
+      boxes.appendChild(right);
+      wrap.appendChild(boxes);
       host.appendChild(wrap);
       renderDaily();
     });
