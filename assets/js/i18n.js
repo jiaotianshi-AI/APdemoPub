@@ -27,6 +27,8 @@
 
       "mod.weekly.title": "每周一测",
       "mod.daily.title": "每日一题",
+      "mod.daily.desc": "要点拆解，错题加练",
+      "mod.weekly.desc": "综合理解，进展评分",
       "mod.daily.tagline": "每天一道题，稳步提高",
       "daily.todo": "今天的题还没做完",
       "daily.waiting": "已提交，等待评分",
@@ -180,6 +182,8 @@
 
       "mod.weekly.title": "Weekly Test",
       "mod.daily.title": "Daily Question",
+      "mod.daily.desc": "Break down key points, extra practice on mistakes",
+      "mod.weekly.desc": "Overall understanding, progress scoring",
       "mod.daily.tagline": "One question a day, steady progress",
       "daily.todo": "Today's question is waiting",
       "daily.waiting": "Submitted, waiting for the score",

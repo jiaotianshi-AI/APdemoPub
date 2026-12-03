@@ -113,6 +113,7 @@
       var dqh = el("h3", "box-title", t("mod.daily.title"));
       dqh.id = "h-daily";
       dq.appendChild(dqh);
+      dq.appendChild(el("p", "box-desc", t("mod.daily.desc")));
       var dqb = el("div", "daily-body");
       dqb.id = "daily-body";
       dq.appendChild(dqb);
@@ -123,6 +124,7 @@
       var wkh = el("h3", "box-title", t("mod.weekly.title"));
       wkh.id = "h-weekly";
       right.appendChild(wkh);
+      right.appendChild(el("p", "box-desc", t("mod.weekly.desc")));
       right.appendChild(el("div", "kv-label", t("progress.assessmentTime")));
       if (asm) {
         right.appendChild(el("div", "assessment-time", formatDate(asm.scheduledAt, asm.timezone, i18n.getLang())));
