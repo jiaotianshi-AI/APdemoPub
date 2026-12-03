@@ -9,6 +9,7 @@
   var YT_ID = /^[A-Za-z0-9_-]{6,20}$/;
   var state = {
     progress: { status: "loading" },
+    daily: { status: "loading" },
     sites: { status: "loading" },
     videos: { status: "loading" },
     qa: { status: "loading" }
@@ -105,36 +106,39 @@
       cur.appendChild(el("div", "kv-value current-text", curText));
       left.appendChild(cur);
 
-      if (prog.hasAssessment && prog.percent !== null) {
-        var pct = Math.max(0, Math.min(100, Math.round(Number(prog.percent) || 0)));
-        var pw = el("div", "percent-wrap");
-        var head = el("div", "percent-head");
-        head.appendChild(el("span", "kv-label", t("progress.percent")));
-        head.appendChild(el("span", "percent-num", pct + "%"));
-        pw.appendChild(head);
-        var bar = el("div", "bar");
-        bar.setAttribute("role", "progressbar");
-        bar.setAttribute("aria-valuemin", "0");
-        bar.setAttribute("aria-valuemax", "100");
-        bar.setAttribute("aria-valuenow", String(pct));
-        bar.setAttribute("aria-label", t("progress.percent"));
-        var fill = el("div", "bar-fill");
-        fill.style.width = pct + "%"; // CSSOM 赋值，不违反 style-src 'self'
-        bar.appendChild(fill);
-        pw.appendChild(bar);
-        left.appendChild(pw);
-      }
+      // 下半部分：左 = 每日一题，右 = 每周一测（两个高亮方框）
+      var boxes = el("div", "progress-boxes");
+      var dq = el("div", "assessment daily-block focus-box");
+      dq.id = "daily-block";
+      var dqh = el("h3", "box-title", t("mod.daily.title"));
+      dqh.id = "h-daily";
+      var dqHead = el("div", "box-head");
+      dqHead.appendChild(dqh);
+      dqHead.appendChild(el("span", "box-desc", t("mod.daily.desc")));
+      dq.appendChild(dqHead);
+      var dqb = el("div", "daily-body");
+      dqb.id = "daily-body";
+      dq.appendChild(dqb);
+      boxes.appendChild(dq);
       wrap.appendChild(left);
 
-      var right = el("div", "assessment");
-      right.appendChild(el("div", "kv-label", t("progress.assessmentTime")));
+      var right = el("div", "assessment focus-box");
+      var wkh = el("h3", "box-title", t("mod.weekly.title"));
+      wkh.id = "h-weekly";
+      var wkHead = el("div", "box-head");
+      wkHead.appendChild(wkh);
+      wkHead.appendChild(el("span", "box-desc", t("mod.weekly.desc")));
+      right.appendChild(wkHead);
+      var wkRow = el("div", "kv-row");
+      wkRow.appendChild(el("div", "kv-label", colon(t("progress.assessmentTime"))));
+      right.appendChild(wkRow);
       if (asm) {
-        right.appendChild(el("div", "assessment-time", formatDate(asm.scheduledAt, asm.timezone, i18n.getLang())));
+        wkRow.appendChild(el("div", "assessment-time", formatDate(asm.scheduledAt, asm.timezone, i18n.getLang())));
         var running = asm.status === "in_progress";
         var st = statusText(asm.scheduledAt);
         right.appendChild(el("div", "status-badge " + (running || st.ended ? "is-ready" : "is-upcoming"), running ? t("progress.inProgress") : st.text));
       } else {
-        right.appendChild(el("div", "assessment-time", t("progress.noAssessment")));
+        wkRow.appendChild(el("div", "assessment-time", t("progress.noAssessment")));
       }
       var acts = el("div", "assessment-actions");
       if (asm && asm.status === "in_progress") {
@@ -155,8 +159,51 @@
       all.addEventListener("click", openTests);
       acts.appendChild(all);
       right.appendChild(acts);
-      wrap.appendChild(right);
+      boxes.appendChild(right);
+      wrap.appendChild(boxes);
       host.appendChild(wrap);
+      renderDaily();
+    });
+  }
+
+  function colon(text) { return text + (i18n.getLang() === "zh" ? "：" : ":"); }
+
+  /* ---------- 每日一题（和“每周一测”同样的版式：标签 / 大字 / 状态标记 / 按钮） ---------- */
+  function renderDaily() {
+    safeRender("daily-body", function (host, d) {
+      var a = d.current;
+      // 标签 + 大字：累计完成情况（对应每周一测的“最迟完成时间”）
+      var dRow = el("div", "kv-row");
+      host.appendChild(dRow);
+      dRow.appendChild(el("div", "kv-label", colon(t("daily.label"))));
+      var tot = d.total || { count: 0, average: null };
+      var value = el("div", "assessment-time", tot.count > 0
+        ? t("daily.total", { n: tot.count }) + (tot.average !== null ? t("daily.totalAvg", { avg: tot.average.toFixed(1) }) : "")
+        : t("daily.totalNone"));
+      value.id = "daily-stat";
+      dRow.appendChild(value);
+      // 状态标记：今天的题（对应每周一测的倒计时）
+      var line, cls = "is-ended", btn = null;
+      if (a && a.status === "open") { line = t("daily.todo"); cls = "is-upcoming"; btn = t("daily.go"); }
+      else if (a && a.status === "submitted") { line = t("daily.waiting"); cls = "is-upcoming"; btn = t("daily.view"); }
+      else if (a && a.status === "graded") { line = t("daily.score", { score: a.score }); cls = "is-ready"; btn = t("daily.view"); }
+      else line = t("daily.state." + d.state, { time: d.time || "", date: d.startDate || "" });
+      var badge = el("div", "status-badge " + cls, line);
+      badge.id = "daily-line";
+      host.appendChild(badge);
+      // 按钮：马上做题/查看 + 过往题目（对应“马上测试”+“所有测试”）
+      var acts = el("div", "assessment-actions");
+      if (btn) {
+        var go = el("a", "card-btn primary", btn);
+        go.href = "/apdemo/daily?lang=" + i18n.getLang();
+        go.id = "daily-go";
+        acts.appendChild(go);
+      }
+      var past = el("a", "card-btn", t("daily.past"));
+      past.href = "/apdemo/daily?lang=" + i18n.getLang() + "#past";
+      past.id = "daily-past";
+      acts.appendChild(past);
+      host.appendChild(acts);
     });
   }
 
@@ -616,6 +663,7 @@
       return { progress: r[0], assessment: r[1] };
     });
     api.getCurrentUser().then(function (u) { state.user = u; renderUser(); });
+    load("daily", api.getDaily());
     load("sites", api.getSites());
     load("videos", api.getVideos());
     load("qa", api.getQaDemo());

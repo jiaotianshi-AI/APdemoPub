@@ -7,6 +7,7 @@ const { httpError, readJson, sendJson } = require('./http');
 const attempts = require('./attempts');
 const files = require('./files');
 const tzs = require('./timezones');
+const dailyApi = require('./routes-daily');
 
 const ANSWER_MAX = 20000;
 const EVENT_MAX = 500;
@@ -170,6 +171,7 @@ function downloadFile(req, res, ctx, idText) {
 
 module.exports = async function studentApi(req, res, pathname, ctx) {
   let m;
+  if (pathname === '/api/student/daily' || pathname.startsWith('/api/student/daily/')) return dailyApi(req, res, pathname, ctx);
   if (pathname === '/api/student/overview' && req.method === 'GET') return overview(res, ctx);
   if (pathname === '/api/student/assessments' && req.method === 'GET') return listAssessments(res, ctx);
   if ((m = /^\/api\/student\/assessments\/([^/]+)$/.exec(pathname)) && req.method === 'GET') return detail(res, ctx, m[1]);

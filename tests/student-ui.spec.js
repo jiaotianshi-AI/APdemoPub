@@ -90,7 +90,7 @@ test("马上测试：弹出确认，显示距离测试时间和预计时长；�
 test("到了预定时间：按钮是“开始测试”，确认文字不再说“提前”", async ({ page, playwright, baseURL }) => {
   const s = await scenario(page, playwright, baseURL, { past: true });
   await page.goto("/?lang=zh");
-  await expect(page.locator(".status-badge")).toHaveText("可以开始测试");
+  await expect(page.locator("#progress-body .assessment:not(#daily-block) .status-badge")).toHaveText("可以开始测试");
   await page.click("#start-btn");
   await expect(page.locator("#start-btn, #modal")).toBeDefined();
   await expect(page.locator("#modal")).toContainText("现在可以开始测试了。本次测试预计需要 60 分钟左右");
@@ -225,7 +225,7 @@ test("考试中：学生页进入考试模式（隐藏视频、问答、关联�
 
   await page.goto("/?lang=zh");
   await expect(page.locator(".exam-banner")).toContainText("你有一场测试正在进行");
-  await expect(page.locator(".status-badge")).toHaveText("测试进行中");
+  await expect(page.locator("#progress-body .assessment:not(#daily-block) .status-badge")).toHaveText("测试进行中");
   await expect(page.locator("#mod-videos")).toBeHidden();
   await expect(page.locator("#mod-qa")).toBeHidden();
   await expect(page.locator("#mod-sites")).toBeHidden();

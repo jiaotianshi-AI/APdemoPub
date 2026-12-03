@@ -34,7 +34,9 @@ function saveUpload(req, uploaderId) {
 
     const pending = db.prepare(`SELECT COUNT(*) AS n FROM files f WHERE f.uploaded_by = ?
       AND NOT EXISTS (SELECT 1 FROM assessment_files af WHERE af.file_id = f.id)
-      AND NOT EXISTS (SELECT 1 FROM question_rubrics qr WHERE qr.file_id = f.id)`).get(uploaderId).n;
+      AND NOT EXISTS (SELECT 1 FROM question_rubrics qr WHERE qr.file_id = f.id)
+      AND NOT EXISTS (SELECT 1 FROM dq_questions dq WHERE dq.question_file_id = f.id OR dq.rubric_file_id = f.id)
+      AND NOT EXISTS (SELECT 1 FROM dq_assignments da WHERE da.answer_file_id = f.id)`).get(uploaderId).n;
     if (pending >= config.maxPendingUploads) return reject(httpError(429, 'TOO_MANY_PENDING', '有太多还没使用的文件，请先提交或删除后再上传。'));
 
     const storedName = crypto.randomBytes(16).toString('hex') + '.pdf';
@@ -84,9 +86,10 @@ function removeFileRow(row) {
 
 // 关联被移除后调用：没有任何测试再用这个文件时，立即删除
 function deleteIfUnreferenced(fileIds) {
-  const q = db.prepare('SELECT * FROM files WHERE id = ? AND NOT EXISTS (SELECT 1 FROM assessment_files WHERE file_id = ?) AND NOT EXISTS (SELECT 1 FROM question_rubrics WHERE file_id = ?)');
+  const q = db.prepare(`SELECT * FROM files WHERE id = ? AND NOT EXISTS (SELECT 1 FROM assessment_files WHERE file_id = ?) AND NOT EXISTS (SELECT 1 FROM question_rubrics WHERE file_id = ?)
+    AND NOT EXISTS (SELECT 1 FROM dq_questions WHERE question_file_id = ? OR rubric_file_id = ?) AND NOT EXISTS (SELECT 1 FROM dq_assignments WHERE answer_file_id = ?)`);
   for (const id of fileIds) {
-    const row = q.get(id, id, id);
+    const row = q.get(id, id, id, id, id, id);
     if (row) removeFileRow(row);
   }
 }
@@ -96,7 +99,9 @@ function gcFiles(graceMinutes) {
   const cutoff = new Date(Date.now() - graceMinutes * 60000).toISOString();
   const rows = db.prepare(`SELECT * FROM files f WHERE f.created_at < ?
     AND NOT EXISTS (SELECT 1 FROM assessment_files af WHERE af.file_id = f.id)
-    AND NOT EXISTS (SELECT 1 FROM question_rubrics qr WHERE qr.file_id = f.id)`).all(cutoff);
+    AND NOT EXISTS (SELECT 1 FROM question_rubrics qr WHERE qr.file_id = f.id)
+    AND NOT EXISTS (SELECT 1 FROM dq_questions dq WHERE dq.question_file_id = f.id OR dq.rubric_file_id = f.id)
+    AND NOT EXISTS (SELECT 1 FROM dq_assignments da WHERE da.answer_file_id = f.id)`).all(cutoff);
   rows.forEach(removeFileRow);
   return rows.length;
 }

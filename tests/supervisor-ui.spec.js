@@ -330,6 +330,7 @@ test("触控目标 ≥ 44px；axe 无 serious/critical（页面与各对话框�
   const small = await page.evaluate(() =>
     Array.from(document.querySelectorAll("button, a[href], input, select"))
       .filter((e) => e.offsetParent !== null)
+      .filter((e) => !(e.type === "checkbox" && e.closest("label"))) // 复选框的点击区域是整行标签（高 44px）
       .map((e) => { const b = e.getBoundingClientRect(); return { n: e.tagName + "#" + (e.id || e.textContent.trim().slice(0, 10)), w: Math.round(b.width), h: Math.round(b.height) }; })
       .filter((x) => x.h < 44 || x.w < 44)
   );

@@ -209,12 +209,19 @@
       b.appendChild(el("span", "sub", (s.subject ? s.subject : "未设置学习科目") + "　·　" + s.tzLabel.zh.replace("，", " ")));
       if (s.direction === "writing" && s.promptsLeft !== null && s.promptsLeft < s.lowPrompts) b.appendChild(el("span", "badge warn", "题目不足（剩 " + s.promptsLeft + "）"));
       if (s.direction === "writing" && s.writingFlags > 0) b.appendChild(el("span", "badge flag", "安全提醒（" + s.writingFlags + "）"));
+      if (s.direction === "apdemo" && s.dailyToReview > 0) b.appendChild(el("span", "badge warn", "每日一题待评分（" + s.dailyToReview + "）"));
       if (s.direction === "writing" && s.missedStreak >= 3) b.appendChild(el("span", "badge warn", "连续 " + s.missedStreak + " 天未完成"));
       b.addEventListener("click", function () { selectStudent(s.id); });
       li.appendChild(b);
       ul.appendChild(li);
     });
   }
+
+  // 每日一题里评分之后，学生按钮上的“待评分”数字跟着更新
+  document.addEventListener("sv:daily-count", function (e) {
+    state.students.forEach(function (s) { if (s.id === e.detail.id) s.dailyToReview = e.detail.count; });
+    renderStudents();
+  });
 
   function currentStudent() {
     for (var i = 0; i < state.students.length; i++) if (state.students[i].id === state.currentId) return state.students[i];
@@ -231,6 +238,7 @@
     var isWriting = !!s && s.direction === "writing";
     $("new-btn").hidden = isWriting;
     $("writing-area").hidden = !isWriting;
+    document.dispatchEvent(new CustomEvent("sv:student", { detail: { student: s } })); // 每日一题面板（supervisor-daily.js）据此显示
     if (isWriting) {
       clear($("lists"));
       state.assessments = [];

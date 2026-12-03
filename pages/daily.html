@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>每日一题</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/css/auth.css">
+  <link rel="stylesheet" href="/assets/css/daily.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="logo">FocusGo</span><span class="slogan">Focus. Steps. Progress.</span></div>
+      <div class="topbar-right">
+        <div class="lang" role="group" id="lang-group">
+          <button type="button" class="lang-btn" data-lang="zh" lang="zh-CN">中文</button>
+          <span class="lang-sep" aria-hidden="true">|</span>
+          <button type="button" class="lang-btn" data-lang="en" lang="en">EN</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="daily">
+    <p class="back"><a class="back-link" id="back-link" href="/apdemo"></a></p>
+    <h1 id="title"></h1>
+    <p class="lead" id="lead"></p>
+    <div id="today" aria-live="polite"></div>
+
+    <section class="recent" id="past" aria-labelledby="recent-title">
+      <h2 id="recent-title"></h2>
+      <p class="week" id="week"></p>
+      <ul class="hist" id="hist"></ul>
+      <p class="muted" id="hist-empty" hidden></p>
+    </section>
+  </main>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-message">
+    <div>
+      <p id="confirm-message"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="confirm-cancel"></button>
+        <button type="button" class="btn primary" id="confirm-ok"></button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="/assets/js/daily.js"></script>
+  <script src="/assets/js/note-fab.js"></script>
+</body>
+</html>

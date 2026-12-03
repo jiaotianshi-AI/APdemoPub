@@ -16,7 +16,7 @@ async function open(page, lang = "zh") {
   await page.waitForSelector("#qa-body .qa-item");
   await page.waitForSelector("#videos-body .video-entry");
   await page.waitForSelector("#sites-body .ref-link");
-  await page.waitForSelector("#progress-body .bar");
+  await page.waitForSelector("#progress-body .current-text");
 }
 
 for (const [w, h] of ALL) {
@@ -55,7 +55,7 @@ for (const [w, h] of LANDSCAPE.filter(([w]) => w >= 900)) {
         content, pw: p.width, pbottom: p.bottom, parea: p.width * p.height,
         auxTop: Math.min(...aux.map((b) => b.top)), auxArea: Math.max(...aux.map((b) => b.width * b.height)),
         titleRatio: fs("#h-progress") / Math.max(fs("#h-videos"), fs("#h-qa")),
-        order, barH: box("#progress-body .bar").height, pTop: p.top, pBottom: p.bottom,
+        order, pTop: p.top, pBottom: p.bottom,
         auxHeadingBottom: document.querySelector("#h-videos").getBoundingClientRect().bottom,
         pageH: document.documentElement.scrollHeight
       };
@@ -67,7 +67,6 @@ for (const [w, h] of LANDSCAPE.filter(([w]) => w >= 900)) {
     expect(r.parea, `面积比 ${(r.parea / r.auxArea).toFixed(2)}`).toBeGreaterThanOrEqual(r.auxArea * 1.4);
     expect(r.titleRatio).toBeGreaterThanOrEqual(1.3);
     expect(r.order[0]).toBe("mod-progress");
-    expect(r.barH).toBeGreaterThanOrEqual(16);
     test.info().annotations.push({ type: "metrics", description: JSON.stringify({ areaRatio: +(r.parea / r.auxArea).toFixed(2), pageH: r.pageH, auxHeadingBottom: Math.round(r.auxHeadingBottom), progressBottom: Math.round(r.pBottom) }) });
   });
 }

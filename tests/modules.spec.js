@@ -18,7 +18,7 @@ async function stubThumbs(page) {
 async function ready(page, lang = "zh") {
   if (!page.__thumbStubbed) { page.__thumbStubbed = true; await stubThumbs(page).catch(() => {}); }
   await page.goto(`index.html?lang=${lang}`);
-  await page.waitForSelector("#progress-body .bar");
+  await page.waitForSelector("#progress-body .current-text");
   await page.waitForSelector("#sites-body .ref-link");
   await page.waitForSelector("#videos-body .video-entry");
   await page.waitForSelector("#qa-body .qa-item");
@@ -105,54 +105,36 @@ const START_MS = Date.parse("2030-06-01T00:00:00-07:00");
 const TEST_MS = Date.parse("2030-06-15T15:00:00-07:00");
 const atFraction = (f) => new Date(START_MS + f * (TEST_MS - START_MS));
 
-test("T8 进度块：进度 = 本单元开始日到测试时间已走过的比例", async ({ page }) => {
-  await page.clock.install({ time: atFraction(0.105) }); // 10.5% → 向下取整为 10%
+test("进度块：显示当前学习阶段；卡片里没有输入框，也没有进度条和“学习进度”字样", async ({ page }) => {
   await ready(page);
-  const bar = page.locator("#progress-body [role=progressbar]");
-  await expect(bar).toHaveAttribute("aria-valuenow", "10");
-  await expect(bar).toHaveAttribute("aria-valuemin", "0");
-  await expect(bar).toHaveAttribute("aria-valuemax", "100");
-  await expect(page.locator("#mod-progress")).toContainText("10%");
-  const [bw, fw] = await page.evaluate(() => {
-    const b = document.querySelector("#progress-body [role=progressbar]");
-    return [b.getBoundingClientRect().width, b.firstElementChild.getBoundingClientRect().width];
-  });
-  expect(Math.abs(fw / bw - 0.1)).toBeLessThanOrEqual(0.005);
   expect(await page.locator("#mod-progress input, #mod-progress textarea, #mod-progress select").count()).toBe(0); // 卡片里有按钮（所有测试、马上测试），但没有任何输入框
+  await expect(page.locator("[role=progressbar]")).toHaveCount(0);
+  await expect(page.locator("#mod-progress")).not.toContainText("学习进度");
+  await expect(page.locator("#mod-progress .tagline")).toHaveCount(0);
   await expect(page.locator("#progress-body")).toContainText("AP Biology · Unit 2");
   await page.click('.lang-btn[data-lang="en"]');
   await expect(page.locator("#progress-body")).toContainText("AP Biology · Unit 2");
   await expect(page.locator("#progress-body")).toContainText("Due time for stage test");
-});
-
-test("T8 进度的边界：开始前为 0%，测试时间之后为 100%", async ({ page }) => {
-  await page.clock.install({ time: new Date(START_MS - 5 * 86400000) });
-  await ready(page);
-  await expect(page.locator("[role=progressbar]")).toHaveAttribute("aria-valuenow", "0");
-  const p2 = await page.context().newPage();
-  await p2.clock.install({ time: new Date(TEST_MS + 3600000) });
-  await p2.goto("index.html?lang=zh");
-  await p2.waitForSelector("[role=progressbar]");
-  await expect(p2.locator("[role=progressbar]")).toHaveAttribute("aria-valuenow", "100");
+  await expect(page.locator("#mod-progress")).not.toContainText("Study progress");
 });
 
 test("T9 测试时间与倒计时/到点后显示“可以开始测试”", async ({ page }) => {
   await page.clock.install({ time: new Date("2030-06-14T07:30:00-07:00") });
   await ready(page, "zh");
   await expect(page.locator("#progress-body")).toContainText("2030年6月15日 3:00 PM");
-  await expect(page.locator(".status-badge")).toHaveText("你还有 1 天 7 小时");
+  await expect(page.locator("#progress-body .assessment:not(#daily-block) .status-badge")).toHaveText("你还有 1 天 7 小时");
   await page.click('.lang-btn[data-lang="en"]');
   await expect(page.locator("#progress-body")).toContainText("Jun 15, 2030, 3:00 PM");
-  await expect(page.locator(".status-badge")).toHaveText("You have 1 d 7 h left");
+  await expect(page.locator("#progress-body .assessment:not(#daily-block) .status-badge")).toHaveText("You have 1 d 7 h left");
 
   const page2 = await page.context().newPage();
   await page2.clock.install({ time: new Date("2030-06-16T08:00:00-07:00") });
   await page2.goto("index.html?lang=zh");
-  await page2.waitForSelector(".status-badge");
-  await expect(page2.locator(".status-badge")).toHaveText("可以开始测试");
+  await page2.waitForSelector("#progress-body .assessment:not(#daily-block) .status-badge");
+  await expect(page2.locator("#progress-body .assessment:not(#daily-block) .status-badge")).toHaveText("可以开始测试");
   await page2.goto("index.html?lang=en");
-  await page2.waitForSelector(".status-badge");
-  await expect(page2.locator(".status-badge")).toHaveText("Ready to start");
+  await page2.waitForSelector("#progress-body .assessment:not(#daily-block) .status-badge");
+  await expect(page2.locator("#progress-body .assessment:not(#daily-block) .status-badge")).toHaveText("Ready to start");
 });
 
 test("T10 机器人模块", async ({ page }) => {
@@ -207,23 +189,16 @@ test("T18 数据驱动：页面内容来自后台接口，不是写死的", asyn
     route.fulfill({ json: j });
   });
   await ready(page, "en");
-  await expect(page.locator("[role=progressbar]")).toHaveAttribute("aria-valuenow", "40");
-  const [bw, fw] = await page.evaluate(() => {
-    const b = document.querySelector("[role=progressbar]");
-    return [b.getBoundingClientRect().width, b.firstElementChild.getBoundingClientRect().width];
-  });
-  expect(Math.abs(fw / bw - 0.4)).toBeLessThanOrEqual(0.01);
   await expect(page.locator("#sites-body a")).toHaveCount(2);
   await expect(page.locator("#progress-body")).toContainText("AP Chemistry · Unit 7");
   await expect(page.locator("#progress-body")).toContainText("Jan 11, 2030, 2:30 PM");
 });
 
-test("没有安排测试时：显示科目和“暂无已安排的测试”，没有进度条", async ({ page }) => {
+test("没有安排测试时：显示科目和“暂无已安排的测试”", async ({ page }) => {
   await page.route("**/api/student/overview", (route) => route.fulfill({ json: { username: "e2e_student", subject: "AP Biology", next: null } }));
   await page.goto("index.html?lang=zh");
   await expect(page.locator("#progress-body")).toContainText("AP Biology");
   await expect(page.locator("#progress-body")).toContainText("暂无已安排的测试");
-  await expect(page.locator("[role=progressbar]")).toHaveCount(0);
   await page.route("**/api/student/overview", (route) => route.fulfill({ json: { username: "e2e_student", subject: null, next: null } }));
   await page.reload();
   await expect(page.locator("#progress-body")).toContainText("尚未设置学习科目");
@@ -266,7 +241,7 @@ test("T21 数据取不到时只影响对应模块", async ({ page }) => {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.route("**/data/sites.json", (r) => r.abort());
   await page.goto("index.html?lang=zh");
-  await page.waitForSelector("#progress-body .bar");
+  await page.waitForSelector("#progress-body .current-text");
   await page.waitForSelector("#videos-body .video-entry");
   await page.waitForSelector("#qa-body .qa-item");
   await expect(page.locator("#sites-body .module-error")).toHaveText("该模块暂时无法加载，请稍后刷新页面重试。");
@@ -276,18 +251,17 @@ test("T21 数据取不到时只影响对应模块", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
-test("T23 模块副标题（进度、视频、问答；关联网站已无副标题）", async ({ page }) => {
+test("T23 模块副标题（视频、问答；进度和测试、关联网站已无副标题）", async ({ page }) => {
   const exp = {
-    zh: { progress: "本阶段学习进度和测试安排", videos: "精选/自选名师AP视频", qa: "AP相关全知道" },
+    zh: { videos: "精选/自选名师AP视频", qa: "AP相关全知道" },
     en: {
-      progress: "Study progress and test schedule for this stage",
       videos: "Curated and self-picked AP videos from top teachers",
       qa: "Everything AP, answered"
     }
   };
   for (const lang of ["zh", "en"]) {
     await ready(page, lang);
-    for (const m of ["progress", "videos", "qa"]) {
+    for (const m of ["videos", "qa"]) {
       await expect(page.locator(`#mod-${m} .tagline`)).toHaveText(exp[lang][m]);
     }
   }
