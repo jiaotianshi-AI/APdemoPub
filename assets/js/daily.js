@@ -26,7 +26,7 @@
         exhausted: "题库里的题都做完了，真棒！请让家长补充新题。",
         done_today: "今天的题已经做完了，明天见！"
       },
-      recent: "最近做过的", week: "本周做了 {n} 题", weekAvg: "，平均 {avg} 分", histEmpty: "还没有做过题。",
+      recent: "过往题目", week: "本周做了 {n} 题", weekAvg: "，平均 {avg} 分", histEmpty: "还没有做过题。",
       unscored: "待评分", loading: "加载中…",
       errors: { EMPTY_ANSWER: "请先写下你的答案，或上传手写答案的 PDF。", ANSWER_TOO_LONG: "答案太长了。", NOT_PDF: "这个文件不是有效的 PDF。", FILE_TOO_LARGE: "文件太大了（最大 20MB）。", ALREADY_SUBMITTED: "这道题已经提交了。", NETWORK: "网络有问题，请稍后再试。", DEFAULT: "出错了，请稍后再试。" }
     },
@@ -52,7 +52,7 @@
         exhausted: "You have finished every question in the bank. Great job! Please ask your parent to add more.",
         done_today: "You have finished today's question. See you tomorrow!"
       },
-      recent: "Recent questions", week: "This week: {n} done", weekAvg: ", average {avg}", histEmpty: "No questions done yet.",
+      recent: "Past questions", week: "This week: {n} done", weekAvg: ", average {avg}", histEmpty: "No questions done yet.",
       unscored: "Not scored", loading: "Loading…",
       errors: { EMPTY_ANSWER: "Please write your answer, or upload a PDF of your handwritten answer.", ANSWER_TOO_LONG: "Your answer is too long.", NOT_PDF: "This is not a valid PDF.", FILE_TOO_LARGE: "The file is too large (20 MB max).", ALREADY_SUBMITTED: "This question was already submitted.", NETWORK: "Network problem. Please try again.", DEFAULT: "Something went wrong. Please try again." }
     }

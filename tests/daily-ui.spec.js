@@ -43,13 +43,24 @@ test("学生首页：每日一题入口卡片随状态变化（还没设置 / �
   await page.goto("/apdemo?lang=zh");
   await expect(page.locator("#daily-line")).toHaveText("今天的题还没做完");
   await expect(page.locator("#daily-go")).toHaveText("马上做题");
-  await expect(page.locator("#daily-stat")).toHaveText("还没有完成过题，从今天开始吧");
+  await expect(page.locator("#daily-stat")).toHaveText("还没有完成过题");
   // 安排一场测试，截图里能看到进度条和“每周一测”的内容
   const mk = await s.post("/api/supervisor/assessments", { headers: H, data: { studentIds: [stu.id], scheduledWall: "2031-03-15T15:00", subject: "AP Biology", unit: "Review", unitStartDate: "2026-11-01", questionFileIds: [(await uploadPdf(s, "t.pdf", "T")).id] } });
   expect(mk.status()).toBe(201);
   await page.goto("/apdemo?lang=zh");
   await expect(page.locator("#h-weekly")).toBeVisible();
   await expect(page.locator("#h-weekly")).toHaveText("每周一测");
+  // 每日一题和每周一测版式一致：标签 / 大字 / 状态标记 / 按钮；两排按钮的位置对齐，高度一样
+  const geo = await page.evaluate(() => {
+    const q = (sel) => { const n = document.querySelector(sel); const b = n.getBoundingClientRect(); return { top: Math.round(b.top), h: Math.round(b.height), w: Math.round(b.width) }; };
+    return { l: q("#daily-block"), r: q("#progress-body .assessment:not(#daily-block)"), lb: q("#daily-block .assessment-actions"), rb: q("#progress-body .assessment:not(#daily-block) .assessment-actions"),
+      lcls: [...document.querySelectorAll("#daily-block > *, #daily-block .daily-body > *")].map((n) => n.className.split(" ")[0]).filter(Boolean) };
+  });
+  expect(geo.l.top).toBe(geo.r.top);
+  expect(geo.l.h).toBe(geo.r.h);
+  expect(Math.abs(geo.l.w - geo.r.w)).toBeLessThanOrEqual(1);
+  expect(geo.lb.top).toBe(geo.rb.top);
+  expect(geo.lcls).toEqual(expect.arrayContaining(["box-title", "kv-label", "assessment-time", "status-badge", "assessment-actions"]));
   await shot(page, "home-zh");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
@@ -76,6 +87,16 @@ test("学生首页：每日一题入口卡片随状态变化（还没设置 / �
   await page.goto("/apdemo?lang=zh");
   await expect(page.locator("#daily-go")).toHaveText("查看");
   await shot(page, "home-graded-zh");
+  // “过往题目”按钮：进入每日一题页的过往题目列表，可以展开看以前的题
+  await page.locator("#daily-past").click();
+  await expect(page).toHaveURL(/\/apdemo\/daily\?lang=zh#past$/);
+  await expect(page.getByRole("heading", { name: "过往题目" })).toBeVisible();
+  await expect(page.locator(".hist details").first().locator("summary")).toContainText("4 / 5");
+  await page.locator(".hist details").first().locator("summary").click();
+  await expect(page.locator(".hist details").first().locator(".mine-ans")).toContainText("ans");
+  await shot(page, "past-zh");
+  await page.goto("/apdemo?lang=en");
+  await expect(page.locator("#daily-past")).toHaveText("Past questions");
   await t.dispose(); await s.dispose();
 });
 

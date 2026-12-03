@@ -49,7 +49,7 @@ function brief(a) {
 function today(res, ctx) {
   const stu = me(ctx);
   const st = daily.ensure(stu);
-  const hist = db.prepare("SELECT * FROM dq_assignments WHERE student_id = ? AND status != 'open' ORDER BY assigned_day DESC, id DESC LIMIT 60").all(stu.id);
+  const hist = db.prepare("SELECT * FROM dq_assignments WHERE student_id = ? AND status != 'open' ORDER BY assigned_day DESC, id DESC LIMIT 300").all(stu.id);
   const weekFrom = daily.addDays(st.day, -6);
   const week = hist.filter((a) => a.assigned_day >= weekFrom);
   const scored = week.filter((a) => a.status === 'graded' && a.score);

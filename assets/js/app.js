@@ -108,12 +108,11 @@
 
       // 下半部分：左 = 每日一题，右 = 每周一测（两个高亮方框）
       var boxes = el("div", "progress-boxes");
-      var dq = el("div", "daily-block focus-box");
+      var dq = el("div", "assessment daily-block focus-box");
       dq.id = "daily-block";
       var dqh = el("h3", "box-title", t("mod.daily.title"));
       dqh.id = "h-daily";
       dq.appendChild(dqh);
-      dq.appendChild(el("p", "daily-tag", t("mod.daily.tagline")));
       var dqb = el("div", "daily-body");
       dqb.id = "daily-body";
       dq.appendChild(dqb);
@@ -159,36 +158,40 @@
     });
   }
 
-  /* ---------- 每日一题（入口卡片：今天的状态 + 去做题） ---------- */
+  /* ---------- 每日一题（和“每周一测”同样的版式：标签 / 大字 / 状态标记 / 按钮） ---------- */
   function renderDaily() {
     safeRender("daily-body", function (host, d) {
       var a = d.current;
-      var row = el("div", "daily-row");
-      var text = el("div", "daily-text");
-      var line, btn = null;
-      if (a && a.status === "open") { line = t("daily.todo"); btn = t("daily.go"); }
-      else if (a && a.status === "submitted") { line = t("daily.waiting"); btn = t("daily.view"); }
-      else if (a && a.status === "graded") { line = t("daily.score", { score: a.score }); btn = t("daily.view"); }
-      else line = t("daily.state." + d.state, { time: d.time || "", date: d.startDate || "" });
-      var p = el("p", "daily-line", line);
-      p.id = "daily-line";
-      text.appendChild(p);
-      if (a) text.appendChild(el("p", "daily-sub", a.title));
-      // 累计：已坚持完成多少道题、平均分（放在按钮上方）
+      // 标签 + 大字：累计完成情况（对应每周一测的“最迟完成时间”）
+      host.appendChild(el("div", "kv-label", t("daily.label")));
       var tot = d.total || { count: 0, average: null };
-      var stat = el("p", "daily-stat", tot.count > 0
+      var value = el("div", "assessment-time", tot.count > 0
         ? t("daily.total", { n: tot.count }) + (tot.average !== null ? t("daily.totalAvg", { avg: tot.average.toFixed(1) }) : "")
         : t("daily.totalNone"));
-      stat.id = "daily-stat";
-      text.appendChild(stat);
-      row.appendChild(text);
+      value.id = "daily-stat";
+      host.appendChild(value);
+      // 状态标记：今天的题（对应每周一测的倒计时）
+      var line, cls = "is-ended", btn = null;
+      if (a && a.status === "open") { line = t("daily.todo"); cls = "is-upcoming"; btn = t("daily.go"); }
+      else if (a && a.status === "submitted") { line = t("daily.waiting"); cls = "is-upcoming"; btn = t("daily.view"); }
+      else if (a && a.status === "graded") { line = t("daily.score", { score: a.score }); cls = "is-ready"; btn = t("daily.view"); }
+      else line = t("daily.state." + d.state, { time: d.time || "", date: d.startDate || "" });
+      var badge = el("div", "status-badge " + cls, line);
+      badge.id = "daily-line";
+      host.appendChild(badge);
+      // 按钮：马上做题/查看 + 过往题目（对应“马上测试”+“所有测试”）
+      var acts = el("div", "assessment-actions");
       if (btn) {
         var go = el("a", "card-btn primary", btn);
         go.href = "/apdemo/daily?lang=" + i18n.getLang();
         go.id = "daily-go";
-        row.appendChild(go);
+        acts.appendChild(go);
       }
-      host.appendChild(row);
+      var past = el("a", "card-btn", t("daily.past"));
+      past.href = "/apdemo/daily?lang=" + i18n.getLang() + "#past";
+      past.id = "daily-past";
+      acts.appendChild(past);
+      host.appendChild(acts);
     });
   }
 

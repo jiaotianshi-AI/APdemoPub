@@ -85,15 +85,7 @@ a { color: var(--c-primary); }
 .status-badge.is-ready { background: #166534; color: #ffffff; }
 
 /* ---------- 每日一题（并入“进度和测试”卡片） ---------- */
-.daily-block { display: flex; flex-direction: column; }
-.daily-tag { margin: 2px 0 0; font-size: 0.875rem; color: var(--c-muted); }
-.daily-body { margin-top: 10px; }
-.daily-row { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
-.daily-text { min-width: 0; }
-.daily-line { margin: 0; font-size: 1.0625rem; font-weight: 700; color: var(--c-text); }
-.daily-stat { margin: 8px 0 0; font-size: 0.9375rem; font-weight: 600; color: var(--c-primary-dark); }
-.daily-sub { margin: 2px 0 0; font-size: 0.9375rem; color: var(--c-muted); }
-@media (max-width: 899px) { .daily-row .card-btn { width: 100%; } }
+.daily-body { display: flex; flex-direction: column; gap: 10px; flex: 1; }
 
 /* ---------- 辅助模块 ---------- */
 .aux { margin-top: var(--gap); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: stretch; }
@@ -183,7 +175,8 @@ a { color: var(--c-primary); }
 }
 
 /* ---------- 测试：卡片按钮、所有测试列表、考试模式 ---------- */
-.assessment-actions { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 10px; }
+.assessment-actions { margin-top: auto; padding-top: 8px; display: flex; flex-wrap: wrap; gap: 10px; }
+@media (max-width: 899px) { .assessment-actions .card-btn { flex: 1 1 0; } }
 .card-btn { min-height: 44px; min-width: 44px; padding: 0 18px; border: 1px solid var(--c-primary); border-radius: 22px; background: var(--c-card); color: var(--c-primary-dark); font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .card-btn:hover { background: var(--c-primary-soft); }
 .card-btn.primary { background: var(--c-primary); color: #ffffff; }
