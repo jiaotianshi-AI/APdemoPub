@@ -35,7 +35,8 @@ test("学生首页：每日一题入口卡片随状态变化（还没设置 / �
   const { stu, s } = await scenario(playwright, baseURL, { schedule: false });
   await login(page, stu.username);
   await page.goto("/apdemo?lang=zh");
-  await expect(page.locator("#h-daily")).toHaveText("每日一题");
+  await expect(page.locator("#mod-progress #h-daily")).toHaveText("每日一题"); // 并入“进度和测试”卡片
+  await expect(page.locator("#mod-daily")).toHaveCount(0);
   await expect(page.locator("#daily-line")).toHaveText("家长还没有设置每日一题");
   await expect(page.locator("#daily-go")).toHaveCount(0);
   await s.put(`/api/supervisor/daily/students/${stu.id}/settings`, { headers: H, data: { time: "00:00", days: 127, paused: false, units: [] } });

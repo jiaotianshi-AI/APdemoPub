@@ -125,6 +125,17 @@
         pw.appendChild(bar);
         left.appendChild(pw);
       }
+      // 每日一题：并入“进度和测试”卡片，放在学习进度下面
+      var dq = el("div", "daily-block");
+      dq.id = "daily-block";
+      var dqh = el("h3", "daily-title", t("mod.daily.title"));
+      dqh.id = "h-daily";
+      dq.appendChild(dqh);
+      dq.appendChild(el("p", "daily-tag", t("mod.daily.tagline")));
+      var dqb = el("div", "daily-body");
+      dqb.id = "daily-body";
+      dq.appendChild(dqb);
+      left.appendChild(dq);
       wrap.appendChild(left);
 
       var right = el("div", "assessment");
@@ -158,6 +169,7 @@
       right.appendChild(acts);
       wrap.appendChild(right);
       host.appendChild(wrap);
+      renderDaily();
     });
   }
 
@@ -596,7 +608,6 @@
     renderBrand();
     markLangButtons();
     renderProgress();
-    renderDaily();
     renderSites();
     renderVideos();
     renderQa();

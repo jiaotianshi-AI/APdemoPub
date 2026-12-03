@@ -80,13 +80,15 @@ a { color: var(--c-primary); }
 .status-badge.is-ended { background: var(--c-ended-bg); color: var(--c-ended-text); }
 .status-badge.is-ready { background: #166534; color: #ffffff; }
 
-/* ---------- 每日一题入口 ---------- */
-.module-daily { margin-top: var(--gap); }
-.daily-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
-.daily-text { min-width: 0; flex: 1 1 260px; }
-.daily-line { margin: 0; font-size: 1.125rem; font-weight: 700; color: var(--c-text); }
+/* ---------- 每日一题（并入“进度和测试”卡片） ---------- */
+.daily-block { padding-top: 18px; border-top: 1px solid var(--c-primary-track); }
+.daily-title { margin: 0; font-size: 1.125rem; color: var(--c-primary-dark); }
+.daily-tag { margin: 2px 0 0; font-size: 0.875rem; color: var(--c-muted); }
+.daily-body { margin-top: 10px; }
+.daily-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.daily-text { min-width: 0; flex: 1 1 200px; }
+.daily-line { margin: 0; font-size: 1.0625rem; font-weight: 700; color: var(--c-text); }
 .daily-sub { margin: 2px 0 0; font-size: 0.9375rem; color: var(--c-muted); }
-.exam-active .module-daily { display: none; }
 @media (max-width: 899px) { .daily-row .card-btn { width: 100%; } }
 
 /* ---------- 辅助模块 ---------- */
