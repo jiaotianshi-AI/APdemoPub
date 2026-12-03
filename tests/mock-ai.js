@@ -44,6 +44,15 @@ function writingJson(allText) {
   return JSON.stringify({ score, feedback: `Nice work! Round ${round}: your essay has ${w} words.`, done, questions, safety_flag: allText.includes("FLAG") });
 }
 
+// 每日一题的“学习分析报告”：从数据里取平均分最低的两个知识点作为薄弱点；含 INVENT 时再加一个数据里没有的知识点（应被服务器丢弃）；含 BADREPORT 返回没有 summary
+function analysisJson(allText) {
+  if (allText.includes("BADREPORT")) return JSON.stringify({ strengths: [], weaknesses: [], next_steps: "" });
+  const rows = (/Knowledge points[^\n]*\n([\s\S]*?)\n\nOverall/.exec(allText) || [, ""])[1].split("\n").map((l) => l.split(" | ")).filter((c) => c.length === 5);
+  const weak = rows.slice(0, 2).map((c) => ({ tag: c[0], reason: `平均 ${c[2]} 分（${c[1]} 次）`, suggestion: `多练习 ${c[0]}` }));
+  if (allText.includes("INVENT")) weak.push({ tag: "Invented topic", reason: "x", suggestion: "y" });
+  return JSON.stringify({ summary: `模拟分析：共 ${rows.length} 个知识点。`, strengths: rows.length > 2 ? [rows[rows.length - 1][0] + " 掌握得不错"] : [], weaknesses: weak, next_steps: "模拟建议：每天一题继续。" });
+}
+
 // DeepSeek 文件接口（POST /deepseek/files 上传并解析、DELETE /deepseek/files/:id 删除）：记录收到的字段顺序、purpose 和文件，聊天里用 file_id 引用
 const dsFiles = new Map();
 let dsNext = 1;
@@ -145,6 +154,7 @@ function chatReply(req, res, body, cfg) {
   if (marker("MALFORMED")) return reply(res, 200, done({ content: "我觉得大概是 4 分" }), delay);
   if (marker("BADSCORE")) return reply(res, 200, done({ content: JSON.stringify({ score: 9, feedback: "太高了" }) }), delay);
   if (allText.includes("WRITING_ROUND")) return reply(res, 200, done({ content: writingJson(allText) }), delay);
+  if (allText.includes("<daily_question_data>")) return reply(res, 200, done({ content: analysisJson(allText) }), delay);
   const m = /SCORE=([1-5])/.exec(allText);
   const score = m ? Number(m[1]) : 3;
   const text = JSON.stringify({ score, feedback: `（${cfg.name} 模拟反馈）得分点：要点齐全。评分 ${score}` });
@@ -189,6 +199,7 @@ http.createServer((req, res) => {
     if (marker("MALFORMED")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: "我觉得大概是 4 分" }] }), delay);
     if (marker("BADSCORE")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: JSON.stringify({ score: 9, feedback: "太高了" }) }] }), delay);
     if (allText.includes("WRITING_ROUND")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: writingJson(allText) }] }), delay);
+    if (allText.includes("<daily_question_data>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: analysisJson(allText) }] }), delay);
     const m = /SCORE=([1-5])/.exec(allText);
     const score = m ? Number(m[1]) : 3;
     const fenced = marker("FENCED"); // 模型把 JSON 包在 ``` 里的情况

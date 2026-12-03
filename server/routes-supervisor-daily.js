@@ -7,6 +7,8 @@ const files = require('./files');
 const tzs = require('./timezones');
 const subjects = require('./subjects');
 const daily = require('./daily');
+const analysis = require('./daily-analysis');
+const ai = require('./ai');
 
 const MAX_QUESTIONS = 500;
 const TITLE_MAX = 120, TAG_MAX = 40, TAGS_MAX = 8, COMMENT_MAX = 2000;
@@ -198,6 +200,44 @@ async function requestAi(req, res, ctx, idText) {
   assignmentDetail(res, ctx, a.id);
 }
 
+/* ---------- 第二步：学习分析 ---------- */
+function analysisView(res, stu) {
+  const m = analysis.mastery(stu.id);
+  const rep = analysis.latestReport(stu.id);
+  sendJson(res, 200, {
+    student: { id: stu.id, username: stu.username },
+    graded: m.graded, average: m.average, units: m.units, tags: m.tags,
+    knownTags: [...analysis.knownTags(stu.id).values()].sort((a, b) => a.localeCompare(b)),
+    focus: analysis.getFocus(stu.id), focusMax: analysis.FOCUS_MAX,
+    report: rep, reportStale: !!rep && rep.gradedCount !== m.graded,
+    minForReport: analysis.MIN_FOR_REPORT, minForLevel: analysis.MIN_FOR_LEVEL,
+    aiConfigured: !!daily.aiConfig()
+  });
+}
+async function saveFocus(req, res, ctx, idText) {
+  const stu = requireStudent(ctx, idText);
+  const body = await readJson(req);
+  if (!Array.isArray(body.tags) || !body.tags.every((t) => typeof t === 'string')) throw httpError(422, 'INVALID_TAGS', '重点知识点格式不正确。');
+  if (body.tags.length > analysis.FOCUS_MAX) throw httpError(422, 'TOO_MANY', `重点知识点最多 ${analysis.FOCUS_MAX} 个。`);
+  try { analysis.setFocus(stu.id, body.tags); } catch (e) {
+    if (e.message === 'UNKNOWN_TAG') throw httpError(422, 'UNKNOWN_TAG', '“' + String(e.tag).slice(0, 40) + '”不是这位学生题库里的知识点。');
+    throw e;
+  }
+  audit(ctx.account.username, 'save_daily_focus', stu.username, analysis.getFocus(stu.id).join(',').slice(0, 200));
+  analysisView(res, stu);
+}
+async function makeReport(req, res, ctx, idText) {
+  const stu = requireStudent(ctx, idText);
+  await readJson(req);
+  try { await analysis.generateReport(stu.id); } catch (e) {
+    if (e && e.code === 'TOO_FEW') throw httpError(422, 'TOO_FEW', `至少要有 ${analysis.MIN_FOR_REPORT} 道已评分的题，才能生成分析报告。`);
+    if (e instanceof ai.AiError) throw httpError(e.code === 'AI_NOT_CONFIGURED' || e.code === 'BUSY' ? 409 : 502, e.code, e.message);
+    throw httpError(502, 'AI_ERROR', 'AI 分析出错了，请稍后再试。');
+  }
+  audit(ctx.account.username, 'daily_report', stu.username, '');
+  analysisView(res, stu);
+}
+
 function downloadFile(req, res, ctx, idText) {
   const id = Number(idText);
   const f = Number.isInteger(id) ? db.prepare('SELECT * FROM files WHERE id = ?').get(id) : null;
@@ -215,6 +255,9 @@ module.exports = {
   handle(req, res, pathname, ctx) {
     let m;
     if ((m = /^\/api\/supervisor\/daily\/students\/([^/]+)$/.exec(pathname)) && req.method === 'GET') return view(res, requireStudent(ctx, m[1]));
+    if ((m = /^\/api\/supervisor\/daily\/students\/([^/]+)\/analysis$/.exec(pathname)) && req.method === 'GET') return analysisView(res, requireStudent(ctx, m[1]));
+    if ((m = /^\/api\/supervisor\/daily\/students\/([^/]+)\/focus$/.exec(pathname)) && req.method === 'PUT') return saveFocus(req, res, ctx, m[1]);
+    if ((m = /^\/api\/supervisor\/daily\/students\/([^/]+)\/report$/.exec(pathname)) && req.method === 'POST') return makeReport(req, res, ctx, m[1]);
     if ((m = /^\/api\/supervisor\/daily\/students\/([^/]+)\/settings$/.exec(pathname)) && req.method === 'PUT') return saveSettings(req, res, ctx, m[1]);
     if ((m = /^\/api\/supervisor\/daily\/students\/([^/]+)\/questions$/.exec(pathname)) && req.method === 'POST') return addQuestion(req, res, ctx, m[1]);
     if ((m = /^\/api\/supervisor\/daily\/questions\/([^/]+)$/.exec(pathname))) {

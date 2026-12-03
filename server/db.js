@@ -361,6 +361,27 @@ CREATE TABLE IF NOT EXISTS dq_assignments (
 CREATE INDEX IF NOT EXISTS idx_dq_assign_student ON dq_assignments (student_id, assigned_day);
 `);
 if (startVersion < 11) db.exec('PRAGMA user_version = 11');
+
+// 每日一题·第二步（分析）：家长选定的重点知识点，和 AI 分析报告（保留历史，页面显示最新一份）
+db.exec(`
+CREATE TABLE IF NOT EXISTS dq_focus (
+  student_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  tag_key TEXT NOT NULL,                -- 小写、去掉首尾空格后的知识点
+  tag TEXT NOT NULL,                    -- 显示用的写法
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (student_id, tag_key)
+);
+CREATE TABLE IF NOT EXISTS dq_reports (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  graded_count INTEGER NOT NULL,        -- 生成时已评分的题数（用来判断报告是否过期）
+  model TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL                 -- JSON：summary / strengths / weaknesses / nextSteps
+);
+CREATE INDEX IF NOT EXISTS idx_dq_reports_student ON dq_reports (student_id, id);
+`);
+if (startVersion < 12) db.exec('PRAGMA user_version = 12');
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 
 // 事务辅助：fn 抛异常则回滚
