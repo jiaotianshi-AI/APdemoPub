@@ -234,6 +234,7 @@ test("评分：督导者打分、评语、放开判分标准；学生只在评�
   await g({ score: 5, comment: "", rubricReleased: false });
   const d = await today(t);
   expect(d.week).toMatchObject({ count: 1, scored: 1, average: 5 });
+  expect(d.total).toEqual({ count: 1, average: 5 });
   // 已推出的题不能删除
   const qid = db.prepare("SELECT question_id FROM dq_assignments WHERE id = ?").get(id).question_id;
   expect((await s.delete(`/api/supervisor/daily/questions/${qid}`, { headers: H })).status()).toBe(409);

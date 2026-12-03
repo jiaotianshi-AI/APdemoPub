@@ -106,25 +106,6 @@
       cur.appendChild(el("div", "kv-value current-text", curText));
       left.appendChild(cur);
 
-      if (prog.hasAssessment && prog.percent !== null) {
-        var pct = Math.max(0, Math.min(100, Math.round(Number(prog.percent) || 0)));
-        var pw = el("div", "percent-wrap");
-        var head = el("div", "percent-head");
-        head.appendChild(el("span", "kv-label", t("progress.percent")));
-        head.appendChild(el("span", "percent-num", pct + "%"));
-        pw.appendChild(head);
-        var bar = el("div", "bar");
-        bar.setAttribute("role", "progressbar");
-        bar.setAttribute("aria-valuemin", "0");
-        bar.setAttribute("aria-valuemax", "100");
-        bar.setAttribute("aria-valuenow", String(pct));
-        bar.setAttribute("aria-label", t("progress.percent"));
-        var fill = el("div", "bar-fill");
-        fill.style.width = pct + "%"; // CSSOM 赋值，不违反 style-src 'self'
-        bar.appendChild(fill);
-        pw.appendChild(bar);
-        left.appendChild(pw);
-      }
       // 下半部分：左 = 每日一题，右 = 每周一测（两个高亮方框）
       var boxes = el("div", "progress-boxes");
       var dq = el("div", "daily-block focus-box");
@@ -193,7 +174,13 @@
       p.id = "daily-line";
       text.appendChild(p);
       if (a) text.appendChild(el("p", "daily-sub", a.title));
-      if (d.week && d.week.count > 0) text.appendChild(el("p", "daily-sub", t("daily.week", { n: d.week.count })));
+      // 累计：已坚持完成多少道题、平均分（放在按钮上方）
+      var tot = d.total || { count: 0, average: null };
+      var stat = el("p", "daily-stat", tot.count > 0
+        ? t("daily.total", { n: tot.count }) + (tot.average !== null ? t("daily.totalAvg", { avg: tot.average.toFixed(1) }) : "")
+        : t("daily.totalNone"));
+      stat.id = "daily-stat";
+      text.appendChild(stat);
       row.appendChild(text);
       if (btn) {
         var go = el("a", "card-btn primary", btn);

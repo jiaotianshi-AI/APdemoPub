@@ -53,11 +53,15 @@ function today(res, ctx) {
   const weekFrom = daily.addDays(st.day, -6);
   const week = hist.filter((a) => a.assigned_day >= weekFrom);
   const scored = week.filter((a) => a.status === 'graded' && a.score);
+  // 累计：已完成（已提交）的题数，和已评分题目的平均分（保留一位小数）
+  const tot = db.prepare("SELECT COUNT(*) AS n FROM dq_assignments WHERE student_id = ? AND status != 'open'").get(stu.id).n;
+  const avg = db.prepare("SELECT AVG(score) AS a FROM dq_assignments WHERE student_id = ? AND status = 'graded' AND score IS NOT NULL").get(stu.id).a;
   sendJson(res, 200, {
     day: st.day, state: st.state, time: st.time || null, startDate: st.startDate || null,
     timezone: stu.timezone, tzLabel: tzs.label(stu.timezone), serverNow: new Date().toISOString(),
     current: st.assignment ? view(st.assignment) : null,
     history: hist.map(brief),
+    total: { count: tot, average: avg === null ? null : Math.round(avg * 10) / 10 },
     week: { count: week.length, scored: scored.length, average: scored.length ? Math.round(scored.reduce((s, a) => s + a.score, 0) / scored.length * 10) / 10 : null }
   });
 }
