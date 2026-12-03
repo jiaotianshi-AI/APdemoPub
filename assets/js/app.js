@@ -112,8 +112,10 @@
       dq.id = "daily-block";
       var dqh = el("h3", "box-title", t("mod.daily.title"));
       dqh.id = "h-daily";
-      dq.appendChild(dqh);
-      dq.appendChild(el("p", "box-desc", t("mod.daily.desc")));
+      var dqHead = el("div", "box-head");
+      dqHead.appendChild(dqh);
+      dqHead.appendChild(el("span", "box-desc", t("mod.daily.desc")));
+      dq.appendChild(dqHead);
       var dqb = el("div", "daily-body");
       dqb.id = "daily-body";
       dq.appendChild(dqb);
@@ -123,16 +125,20 @@
       var right = el("div", "assessment focus-box");
       var wkh = el("h3", "box-title", t("mod.weekly.title"));
       wkh.id = "h-weekly";
-      right.appendChild(wkh);
-      right.appendChild(el("p", "box-desc", t("mod.weekly.desc")));
-      right.appendChild(el("div", "kv-label", t("progress.assessmentTime")));
+      var wkHead = el("div", "box-head");
+      wkHead.appendChild(wkh);
+      wkHead.appendChild(el("span", "box-desc", t("mod.weekly.desc")));
+      right.appendChild(wkHead);
+      var wkRow = el("div", "kv-row");
+      wkRow.appendChild(el("div", "kv-label", colon(t("progress.assessmentTime"))));
+      right.appendChild(wkRow);
       if (asm) {
-        right.appendChild(el("div", "assessment-time", formatDate(asm.scheduledAt, asm.timezone, i18n.getLang())));
+        wkRow.appendChild(el("div", "assessment-time", formatDate(asm.scheduledAt, asm.timezone, i18n.getLang())));
         var running = asm.status === "in_progress";
         var st = statusText(asm.scheduledAt);
         right.appendChild(el("div", "status-badge " + (running || st.ended ? "is-ready" : "is-upcoming"), running ? t("progress.inProgress") : st.text));
       } else {
-        right.appendChild(el("div", "assessment-time", t("progress.noAssessment")));
+        wkRow.appendChild(el("div", "assessment-time", t("progress.noAssessment")));
       }
       var acts = el("div", "assessment-actions");
       if (asm && asm.status === "in_progress") {
@@ -160,18 +166,22 @@
     });
   }
 
+  function colon(text) { return text + (i18n.getLang() === "zh" ? "：" : ":"); }
+
   /* ---------- 每日一题（和“每周一测”同样的版式：标签 / 大字 / 状态标记 / 按钮） ---------- */
   function renderDaily() {
     safeRender("daily-body", function (host, d) {
       var a = d.current;
       // 标签 + 大字：累计完成情况（对应每周一测的“最迟完成时间”）
-      host.appendChild(el("div", "kv-label", t("daily.label")));
+      var dRow = el("div", "kv-row");
+      host.appendChild(dRow);
+      dRow.appendChild(el("div", "kv-label", colon(t("daily.label"))));
       var tot = d.total || { count: 0, average: null };
       var value = el("div", "assessment-time", tot.count > 0
         ? t("daily.total", { n: tot.count }) + (tot.average !== null ? t("daily.totalAvg", { avg: tot.average.toFixed(1) }) : "")
         : t("daily.totalNone"));
       value.id = "daily-stat";
-      host.appendChild(value);
+      dRow.appendChild(value);
       // 状态标记：今天的题（对应每周一测的倒计时）
       var line, cls = "is-ended", btn = null;
       if (a && a.status === "open") { line = t("daily.todo"); cls = "is-upcoming"; btn = t("daily.go"); }

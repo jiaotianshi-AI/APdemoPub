@@ -54,7 +54,7 @@ test("学生首页：每日一题入口卡片随状态变化（还没设置 / �
   const geo = await page.evaluate(() => {
     const q = (sel) => { const n = document.querySelector(sel); const b = n.getBoundingClientRect(); return { top: Math.round(b.top), h: Math.round(b.height), w: Math.round(b.width) }; };
     return { l: q("#daily-block"), r: q("#progress-body .assessment:not(#daily-block)"), lb: q("#daily-block .assessment-actions"), rb: q("#progress-body .assessment:not(#daily-block) .assessment-actions"),
-      lcls: [...document.querySelectorAll("#daily-block > *, #daily-block .daily-body > *")].map((n) => n.className.split(" ")[0]).filter(Boolean) };
+      lcls: [...document.querySelectorAll("#daily-block .box-head > *, #daily-block .kv-row > *, #daily-block .daily-body > *, #daily-block .daily-body .kv-row > *")].map((n) => n.className.split(" ")[0]).filter(Boolean) };
   });
   expect(geo.l.top).toBe(geo.r.top);
   expect(geo.l.h).toBe(geo.r.h);
