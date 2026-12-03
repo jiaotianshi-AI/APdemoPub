@@ -148,6 +148,32 @@
           </form>
         </details>
 
+        <details class="panel-block" id="d-analysis-panel">
+          <summary><h2 id="d-analysis-title">学习分析</h2><span class="panel-sum" id="d-analysis-sum"></span></summary>
+          <p class="hint">根据已评分的题，按知识点看孩子掌握得怎么样。颜色深浅之外，每个格子里都写了平均分和做过几次。做得少（不到 2 次）的知识点不下结论。只有你能看到这一页，孩子看不到。</p>
+          <p id="d-analysis-empty" class="muted" hidden>还没有已评分的题，做完并评分后这里会出现分析。</p>
+          <div id="d-analysis-body" hidden>
+            <ul class="heat-legend" aria-label="图例">
+              <li><span class="heat-key level-weak"></span>弱（平均低于 3）</li>
+              <li><span class="heat-key level-mid"></span>中（3 到 4）</li>
+              <li><span class="heat-key level-good"></span>强（4 以上）</li>
+              <li><span class="heat-key level-few"></span>数据少</li>
+              <li><span class="heat-key level-none"></span>还没做过</li>
+            </ul>
+            <div id="d-heat" class="heat"></div>
+            <div class="focus-bar">
+              <p id="d-focus-count" class="muted" role="status"></p>
+              <button type="button" class="btn primary" id="d-focus-save">保存重点知识点</button>
+            </div>
+            <p id="d-focus-msg" class="msg" role="status" hidden></p>
+            <p class="hint">点知识点格子可以把它设为“重点”（再点取消），保存后会记下来，之后“按薄弱点出题”时会用到。</p>
+            <h3 class="sub-title">AI 分析报告</h3>
+            <div id="d-report"></div>
+            <button type="button" class="btn" id="d-report-btn">生成分析报告</button>
+            <p id="d-report-msg" class="msg" role="status" hidden></p>
+          </div>
+        </details>
+
         <details class="panel-block" id="d-records-panel">
           <summary><h2 id="d-records-title">每日一题记录</h2><span class="panel-sum" id="d-records-sum"></span></summary>
           <p class="hint">点一条可以看孩子的答案、AI 的评分和反馈。AI 的分数只是建议，你可以改，孩子能看到最终的分数。</p>
@@ -293,6 +319,7 @@
   <script src="/assets/js/page-common.js"></script>
   <script src="/assets/js/supervisor.js"></script>
   <script src="/assets/js/supervisor-daily.js"></script>
+  <script src="/assets/js/supervisor-analysis.js"></script>
   <script src="/assets/js/note-fab.js"></script>
 </body>
 </html>

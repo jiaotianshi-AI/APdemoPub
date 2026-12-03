@@ -32,6 +32,7 @@ const ROLE_FILES = {
   '/assets/css/exam.css': 'student', '/assets/js/exam.js': 'student',
   '/assets/css/daily.css': 'student', '/assets/js/daily.js': 'student',
   '/assets/js/supervisor-daily.js': 'supervisor',
+  '/assets/js/supervisor-analysis.js': 'supervisor',
   '/assets/css/admin-notes.css': 'admin', '/assets/js/admin-notes.js': 'admin',
   '/assets/css/writing.css': 'student', '/assets/js/writing.js': 'student',
   '/assets/css/writing-home.css': 'student', '/assets/js/writing-home.js': 'student'
