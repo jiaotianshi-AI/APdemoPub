@@ -122,19 +122,19 @@ test("T9 测试时间与倒计时/到点后显示“可以开始测试”", asyn
   await page.clock.install({ time: new Date("2030-06-14T07:30:00-07:00") });
   await ready(page, "zh");
   await expect(page.locator("#progress-body")).toContainText("2030年6月15日 3:00 PM");
-  await expect(page.locator(".status-badge")).toHaveText("你还有 1 天 7 小时");
+  await expect(page.locator("#progress-body .assessment:not(#daily-block) .status-badge")).toHaveText("你还有 1 天 7 小时");
   await page.click('.lang-btn[data-lang="en"]');
   await expect(page.locator("#progress-body")).toContainText("Jun 15, 2030, 3:00 PM");
-  await expect(page.locator(".status-badge")).toHaveText("You have 1 d 7 h left");
+  await expect(page.locator("#progress-body .assessment:not(#daily-block) .status-badge")).toHaveText("You have 1 d 7 h left");
 
   const page2 = await page.context().newPage();
   await page2.clock.install({ time: new Date("2030-06-16T08:00:00-07:00") });
   await page2.goto("index.html?lang=zh");
-  await page2.waitForSelector(".status-badge");
-  await expect(page2.locator(".status-badge")).toHaveText("可以开始测试");
+  await page2.waitForSelector("#progress-body .assessment:not(#daily-block) .status-badge");
+  await expect(page2.locator("#progress-body .assessment:not(#daily-block) .status-badge")).toHaveText("可以开始测试");
   await page2.goto("index.html?lang=en");
-  await page2.waitForSelector(".status-badge");
-  await expect(page2.locator(".status-badge")).toHaveText("Ready to start");
+  await page2.waitForSelector("#progress-body .assessment:not(#daily-block) .status-badge");
+  await expect(page2.locator("#progress-body .assessment:not(#daily-block) .status-badge")).toHaveText("Ready to start");
 });
 
 test("T10 机器人模块", async ({ page }) => {
