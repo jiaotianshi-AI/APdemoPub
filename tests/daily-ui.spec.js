@@ -111,8 +111,13 @@ test("每日一题页（中文）：打开题目、打字自动保存、提交�
   await expect(page.locator(".q-title")).toContainText("EGFR 信号");
   await expect(page.locator(".q-meta .chip").first()).toHaveText("Unit 4");
   await expect(page.locator(".q-meta")).not.toContainText("信号转导"); // 做完之前不显示知识点
-  const open = page.getByRole("link", { name: "打开题目（PDF）" });
+  const open = page.getByRole("link", { name: "在新标签页打开题目（PDF）" });
   expect(await open.getAttribute("href")).toMatch(/^\/api\/student\/daily\/files\/\d+$/);
+  // 上面是题目 PDF，答题区在它下面（最下面）
+  await expect(page.locator(".q-frame")).toHaveAttribute("src", /^\/api\/student\/daily\/files\/\d+$/);
+  const pos = await page.evaluate(() => { const f = document.querySelector(".q-frame").getBoundingClientRect(), a = document.querySelector("#answer").getBoundingClientRect(); return { fBottom: f.bottom, aTop: a.top, fW: f.width, aW: a.width }; });
+  expect(pos.aTop).toBeGreaterThan(pos.fBottom);
+  expect(Math.abs(pos.fW - pos.aW)).toBeLessThanOrEqual(1);
   await expect(page.locator("#week")).toHaveText("本周做了 0 题");
   await expect(page.locator("#hist-empty")).toHaveText("还没有做过题。");
   // 空答案提交 → 提示

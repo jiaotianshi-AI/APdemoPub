@@ -1588,3 +1588,75 @@ test("每日一题：AI 失败（密钥无效）→ 保持“已提交，待评�
   expect((await reqs(request)).length).toBe(0);
   await admin.dispose();
 });
+
+/* ================= 每日一题·第二步：AI 分析报告 ================= */
+async function reportScenario(playwright, baseURL, scores) {
+  const { db } = require("../server/db");
+  const sup = await makeUser("supervisor", "rpsup");
+  const stu = await makeUser("student", "rpstu", "AP Biology");
+  linkSupervisor(sup.id, stu.id);
+  const s = await loginCtx(playwright, baseURL, sup.username);
+  let n = 0;
+  const add = async (tag, score, feedback) => {
+    const q = await uploadPdf(s, "q.pdf", "Q"), r = await uploadPdf(s, "r.pdf", "R");
+    await s.post(`/api/supervisor/daily/students/${stu.id}/questions`, { headers: H, data: { title: "题", unit: 1, tags: [tag], difficulty: 2, questionFileId: q.id, rubricFileId: r.id } });
+    const qid = db.prepare("SELECT MAX(id) AS id FROM dq_questions WHERE student_id = ?").get(stu.id).id;
+    const d = new Date(Date.UTC(2026, 0, 1 + n++ + (scores.length ? 0 : 0))).toISOString().slice(0, 10);
+    db.prepare(`INSERT INTO dq_assignments (student_id, question_id, assigned_day, assigned_at, status, answer_text, submitted_at, ai_feedback, ai_tries, score, score_by, graded_at)
+      VALUES (?, ?, ?, ?, 'graded', 'x', ?, ?, 10, ?, 'supervisor', ?)`).run(stu.id, qid, d, d + "T10:00:00Z", d + "T11:00:00Z", feedback || "", score, d + "T12:00:00Z");
+  };
+  for (const [tag, score, fb] of scores) await add(tag, score, fb);
+  return { sup, stu, s, add };
+}
+const rep = (d) => d.s.post(`/api/supervisor/daily/students/${d.stu.id}/report`, { headers: H, data: {} });
+
+test("每日一题分析：AI 报告——统计数据发给 AI（不含学生账号名），报告保存；AI 编造的知识点被丢弃；新增评分后报告标为过期", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const d = await reportScenario(playwright, baseURL, [["Enzymes", 2, "混淆了酶的活性位点"], ["Enzymes", 2], ["Mitosis", 5], ["Mitosis", 4], ["ATP", 3, "INVENT"]]);
+  const r = await rep(d);
+  expect(r.status(), await r.text()).toBe(200);
+  const a = await r.json();
+  expect(a.report.gradedCount).toBe(5);
+  expect(a.reportStale).toBe(false);
+  expect(a.report.content.summary).toContain("模拟分析");
+  expect(a.report.content.weaknesses.map((w) => w.tag)).toEqual(["Enzymes", "ATP"]);   // 平均分最低的两个；“Invented topic”被丢弃
+  expect(a.report.content.weaknesses[0].reason).toContain("2");
+  expect(a.report.content.strengths[0]).toContain("Mitosis");
+  const call = (await reqs(request)).find((x) => x.blocks && x.blocks.some((b) => b.text && b.text.includes("<daily_question_data>")));
+  expect(call).toBeTruthy();
+  const text = call.blocks.map((b) => b.text || "").join("\n");
+  expect(text).toContain("Enzymes | 2 | 2 | 2 | 2");
+  expect(text).toContain("混淆了酶的活性位点");
+  expect(text).not.toContain(d.stu.username);
+  expect(JSON.stringify(call)).not.toContain(d.stu.username);
+  // 督导者再次打开：报告还在
+  const again = await (await d.s.get(`/api/supervisor/daily/students/${d.stu.id}/analysis`)).json();
+  expect(again.report.id).toBe(a.report.id);
+  expect(again.reportStale).toBe(false);
+  // 新增一次评分 → 报告过期；重新生成后是新的一份
+  await d.add("Mitosis", 5);
+  const stale = await (await d.s.get(`/api/supervisor/daily/students/${d.stu.id}/analysis`)).json();
+  expect(stale.reportStale).toBe(true);
+  const fresh = await (await rep(d)).json();
+  expect(fresh.report.id).toBeGreaterThan(a.report.id);
+  expect([fresh.report.gradedCount, fresh.reportStale]).toEqual([6, false]);
+  await admin.dispose();
+});
+
+test("每日一题分析：AI 报告出错时（返回格式不对、拒绝、密钥无效）给出明确提示，不保存报告", async ({ playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  const d = await reportScenario(playwright, baseURL, [["A", 2, "BADREPORT"], ["A", 3], ["B", 4]]);
+  let r = await rep(d);
+  expect(r.status()).toBe(502);
+  expect((await r.json()).error).toBe("AI_BAD_RESPONSE");
+  expect((await (await d.s.get(`/api/supervisor/daily/students/${d.stu.id}/analysis`)).json()).report).toBeNull();
+  await configure(admin, { apiKey: BAD_KEY });
+  r = await rep(d);
+  expect(r.status()).toBeGreaterThanOrEqual(400);
+  expect((await (await d.s.get(`/api/supervisor/daily/students/${d.stu.id}/analysis`)).json()).report).toBeNull();
+  await configure(admin, { apiKey: KEY });
+  await admin.dispose();
+});

@@ -32,6 +32,7 @@ const ROLE_FILES = {
   '/assets/css/exam.css': 'student', '/assets/js/exam.js': 'student',
   '/assets/css/daily.css': 'student', '/assets/js/daily.js': 'student',
   '/assets/js/supervisor-daily.js': 'supervisor',
+  '/assets/js/supervisor-analysis.js': 'supervisor',
   '/assets/css/admin-notes.css': 'admin', '/assets/js/admin-notes.js': 'admin',
   '/assets/css/writing.css': 'student', '/assets/js/writing.js': 'student',
   '/assets/css/writing-home.css': 'student', '/assets/js/writing-home.js': 'student'
@@ -43,7 +44,7 @@ const LEGACY = { '/': '', '/index.html': '', '/exam': '/exam' };
 const PAGE_ROUTES = {
   // 学习板块：AP 自学（apdemo）、写作（writing）。学生只能进入自己所属的板块
   '/apdemo': { role: 'student', direction: 'apdemo', file: path.join(config.root, 'index.html'), ownCsp: true }, // 学生页自带 meta CSP（需允许 YouTube）
-  '/apdemo/daily': { role: 'student', direction: 'apdemo', file: path.join(PAGES, 'daily.html') },
+  '/apdemo/daily': { role: 'student', direction: 'apdemo', file: path.join(PAGES, 'daily.html'), csp: EXAM_CSP },
   '/apdemo/exam': { role: 'student', direction: 'apdemo', file: path.join(PAGES, 'exam.html'), csp: EXAM_CSP },
   '/writing': { role: 'student', direction: 'writing', file: path.join(PAGES, 'writing.html'), csp: WRITING_HOME_CSP }, // 需允许 YouTube
   '/writing/write': { role: 'student', direction: 'writing', file: path.join(PAGES, 'writing-write.html') },
