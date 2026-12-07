@@ -6,7 +6,7 @@
   var TEXT = {
     zh: {
       title: "每日一题", back: "← 返回首页", lead: "每天一道题，慢慢来，一点一点进步。",
-      todayTitle: "今天的题", open: "打开题目（PDF）", unit: "Unit {n}", diff: ["", "基础", "中等", "较难"],
+      todayTitle: "今天的题", open: "在新标签页打开题目（PDF）", pdfNote: "如果上面没有显示题目（例如手机上只能看到第一页），请点下面的按钮在新标签页打开。", unit: "Unit {n}", diff: ["", "基础", "中等", "较难"],
       knowledge: "考察的知识点",
       ansLabel: "我的答案", ansPlaceholder: "在这里写下你的答案……", count: "{n} / {max}",
       saved: "已自动保存", saving: "保存中…", saveFail: "保存失败，请检查网络。",
@@ -32,7 +32,7 @@
     },
     en: {
       title: "Daily Question", back: "← Back to home", lead: "One question a day. Take it step by step.",
-      todayTitle: "Today's question", open: "Open the question (PDF)", unit: "Unit {n}", diff: ["", "Basic", "Medium", "Hard"],
+      todayTitle: "Today's question", open: "Open the question (PDF) in a new tab", pdfNote: "If the question does not show above (for example only page 1 on a phone), use the button below to open it in a new tab.", unit: "Unit {n}", diff: ["", "Basic", "Medium", "Hard"],
       knowledge: "Topics tested",
       ansLabel: "My answer", ansPlaceholder: "Write your answer here…", count: "{n} / {max}",
       saved: "Saved automatically", saving: "Saving…", saveFail: "Could not save. Please check your connection.",
@@ -125,6 +125,10 @@
     }
     card.appendChild(el("p", "q-title", a.title));
     card.appendChild(metaList(a, false));
+    // 题目 PDF 直接显示在上面，答题区在它下面；手机浏览器可能只显示第一页，所以保留“新标签页打开”的链接
+    var frame = el("iframe", "q-frame"); frame.src = a.question.url; frame.title = a.title;
+    card.appendChild(frame);
+    card.appendChild(el("p", "q-frame-note", T().pdfNote));
     var openLink = el("a", "open-q", T().open); openLink.href = a.question.url; openLink.target = "_blank"; openLink.rel = "noopener noreferrer";
     card.appendChild(openLink);
     if (a.status === "open") renderAnswerForm(card, a);

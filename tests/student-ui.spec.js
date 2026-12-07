@@ -119,6 +119,10 @@ test("测试页完整流程（屏幕输入）：选方式 → 计时 → 看题 
   await expect(page.locator("#timer-value")).toHaveText(/^(29|30):\d\d$/);
   await expect(page.locator(".pdf-frame")).toHaveAttribute("src", new RegExp(`^/api/student/files/${s.qs[0].id}$`));
   await expect(page.locator("#exam-root")).toContainText("第 1 题 / 共 2 题");
+  // 题目 PDF 在上，答题区在下（电脑宽度也是上下排列，宽度一致）
+  const pos = await page.evaluate(() => { const f = document.querySelector(".pdf-box").getBoundingClientRect(), a = document.querySelector(".answer-box").getBoundingClientRect(); return { fBottom: f.bottom, aTop: a.top, fW: f.width, aW: a.width }; });
+  expect(pos.aTop).toBeGreaterThanOrEqual(pos.fBottom);
+  expect(Math.abs(pos.fW - pos.aW)).toBeLessThanOrEqual(1);
   await page.fill("#answer", "第一题：细胞膜具有选择透过性。");
   await expect(page.locator(".save-state")).toHaveText("已保存");
   await expect.poll(async () => (await supAttempt(s.sctx, s.asm.id)).questions[0].answer).toBe("第一题：细胞膜具有选择透过性。");
