@@ -94,10 +94,21 @@
       try { console.warn("pdf-view:", err && err.message ? err.message : err); } catch (e) { /* 忽略 */ }
       box.remove();
       if (opts.fallback) opts.fallback();
+      var note = el("p", "pdf-status", (opts.failed || "") + " (" + String(err && err.message ? err.message : err).slice(0, 120) + ")");
+      wrapNote(note);
     }
+    function wrapNote(n) { host.appendChild(n); }
 
+    // 先用 worker 打开；失败（例如旧版 iOS 不支持模块 worker）就改在主线程里解析再试一次
+    function open(lib, noWorker) {
+      var p = noWorker ? import(VENDOR + "pdf.worker.min.mjs").then(function (w) { globalThis.pdfjsWorker = w; }) : Promise.resolve();
+      return p.then(function () { return lib.getDocument({ url: url, withCredentials: true }).promise; });
+    }
     loadLib().then(function (lib) {
-      return lib.getDocument({ url: url, withCredentials: true }).promise;
+      return open(lib, false).catch(function (e1) {
+        if (dead) throw e1;
+        return open(lib, true);
+      });
     }).then(function (doc) {
       if (dead) { doc.destroy(); return null; }
       pdf = doc;
@@ -136,7 +147,7 @@
       wrap.appendChild(f);
     }
     if (needsCanvas()) {
-      mountCanvas(wrap, url, { cls: opts.canvasCls, title: opts.title, loading: opts.loading, page: opts.page, fallback: useFrame });
+      mountCanvas(wrap, url, { cls: opts.canvasCls, title: opts.title, loading: opts.loading, failed: opts.failed, page: opts.page, fallback: useFrame });
     } else {
       useFrame();
     }
