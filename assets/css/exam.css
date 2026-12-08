@@ -71,3 +71,10 @@
   .pdf-frame { height: 52vh; }
   .timer-label { display: none; }
 }
+
+/* iPad / iPhone：用 pdf.js 把每页画成 canvas，可上下滚动（高度沿用 iframe 的设置） */
+.pdf-view { display: block; }
+.pdf-pages { overflow: auto; -webkit-overflow-scrolling: touch; padding: 8px; background: #f1f5f9; }
+.pdf-pages:focus-visible { outline: 3px solid var(--c-primary); outline-offset: -3px; }
+.pdf-page { display: block; width: 100%; height: auto; margin: 0 0 8px; background: #fff; }
+.pdf-status { margin: 0; padding: 12px; color: var(--c-muted); }

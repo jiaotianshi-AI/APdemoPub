@@ -238,10 +238,7 @@
     var grid = el("div", "run-grid");
     // 题目
     var box = el("div", "pdf-box");
-    var frame = el("iframe", "pdf-frame");
-    frame.src = "/api/student/files/" + q.id;
-    frame.title = t("exam.pdf.title", { n: qIndex + 1 });
-    box.appendChild(frame);
+    box.appendChild(window.PdfView.create("/api/student/files/" + q.id, { frameCls: "pdf-frame", canvasCls: "pdf-frame", title: t("exam.pdf.title", { n: qIndex + 1 }), loading: t("exam.pdf.loading"), page: function (n, total) { return t("exam.pdf.page", { n: n, total: total }); } }));
     var foot = el("div", "pdf-foot");
     foot.appendChild(el("div", "", t("exam.pdf.fallback")));
     var open = el("a", "", t("exam.openPdf"));
