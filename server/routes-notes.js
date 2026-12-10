@@ -66,4 +66,5 @@ module.exports = async function notesApi(req, res, pathname, ctx) {
   throw httpError(404, 'NOT_FOUND', '接口不存在。');
 };
 module.exports.STATUSES = STATUSES;
+module.exports.cleanText = cleanText;
 module.exports.MAX_TEXT = MAX_TEXT;

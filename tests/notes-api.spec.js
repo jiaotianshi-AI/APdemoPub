@@ -157,8 +157,8 @@ test("管理员：列表、按状态/角色/搜索/日期筛选、分页、统�
   let r = await admin.patch("/api/admin/notes/" + id, { headers: H, data: { status: "doing", adminReply: "  已排进计划  " } });
   expect(r.status()).toBe(200);
   expect(await r.json()).toMatchObject({ note: { id, status: "doing", adminReply: "已排进计划" } });
-  for (const bad of [{}, { status: "nope" }, { adminReply: 5 }, { adminReply: "x".repeat(1001) }, { text: "改内容" }, { username: "x" }]) {
-    expect((await admin.patch("/api/admin/notes/" + id, { headers: H, data: bad })).status(), JSON.stringify(bad).slice(0, 30)).toBe(bad.text || bad.username || !Object.keys(bad).length ? 400 : 422);
+  for (const bad of [{}, { status: "nope" }, { adminReply: 5 }, { adminReply: "x".repeat(1001) }, { text: "" }, { text: 5 }, { text: "x".repeat(2001) }, { username: "x" }]) {
+    expect((await admin.patch("/api/admin/notes/" + id, { headers: H, data: bad })).status(), JSON.stringify(bad).slice(0, 30)).toBe(bad.username || !Object.keys(bad).length ? 400 : 422);
   }
   expect((await admin.patch("/api/admin/notes/99999999", { headers: H, data: { status: "done" } })).status()).toBe(404);
   expect(db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'note_status' AND detail LIKE ?").get(`#${id} new → doing`).n).toBe(1);

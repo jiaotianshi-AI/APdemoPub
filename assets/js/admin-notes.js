@@ -101,7 +101,27 @@
     if (n.source) meta.appendChild(el("span", "", "来自 " + n.source));
     meta.appendChild(el("span", "", "#" + n.id));
     detail.appendChild(meta);
-    detail.appendChild(el("p", "nc-text", n.text));
+    var textP = el("p", "nc-text", n.text);
+    detail.appendChild(textP);
+    // 修改意见内容：点“编辑内容”后原文变成输入框，保存或取消后恢复
+    var editBox = el("div", "nc-edit");
+    editBox.hidden = true;
+    var tl = el("label", "nc-label", "意见内容");
+    var tarea = el("textarea", "nc-edit-input nc-edit-text");
+    tarea.rows = 5;
+    tarea.maxLength = 2000;
+    tl.appendChild(tarea);
+    editBox.appendChild(tl);
+    var erow = el("div", "nc-actions");
+    var esave = el("button", "btn small primary", "保存内容");
+    esave.type = "button";
+    var ecancel = el("button", "btn small", "取消");
+    ecancel.type = "button";
+    var emsg = el("span", "nc-emsg");
+    emsg.setAttribute("role", "status");
+    erow.appendChild(esave); erow.appendChild(ecancel); erow.appendChild(emsg);
+    editBox.appendChild(erow);
+    detail.appendChild(editBox);
 
     var ctl = el("div", "nc-ctl");
     var sl = el("label", "nc-label", "状态");
@@ -125,10 +145,13 @@
     save.setAttribute("aria-label", "保存状态和备注：" + n.text.slice(0, 20));
     var msg = el("span", "nc-msg");
     msg.setAttribute("role", "status");
+    var edit = el("button", "btn small nc-edit-btn", "编辑内容");
+    edit.type = "button";
+    edit.setAttribute("aria-label", "编辑内容：" + n.text.slice(0, 20));
     var del = el("button", "btn danger small", "删除");
     del.type = "button";
     del.setAttribute("aria-label", "删除：" + n.text.slice(0, 20));
-    row.appendChild(save); row.appendChild(del); row.appendChild(msg);
+    row.appendChild(save); row.appendChild(edit); row.appendChild(del); row.appendChild(msg);
     detail.appendChild(row);
 
     function patch(data) {
@@ -143,6 +166,23 @@
     save.addEventListener("click", function () { patch({ status: sel.value, adminReply: ta.value }); });
     sel.addEventListener("change", function () { patch({ status: sel.value }); }); // 改状态立即保存
     del.addEventListener("click", function () { askDelete(n); });
+    function showEdit(on) {
+      editBox.hidden = !on; textP.hidden = on; edit.disabled = on;
+      if (on) { tarea.value = n.text; emsg.textContent = ""; tarea.focus(); } else edit.focus();
+    }
+    edit.addEventListener("click", function () { showEdit(true); });
+    ecancel.addEventListener("click", function () { showEdit(false); });
+    esave.addEventListener("click", function () {
+      esave.disabled = true; emsg.textContent = "";
+      api("PATCH", "/api/admin/notes/" + n.id, { text: tarea.value }).then(function (d) {
+        n.text = d.note.text;
+        textP.textContent = n.text;
+        li.querySelector(".nc-preview").textContent = n.text;
+        showEdit(false);
+        msg.textContent = "内容已保存";
+      }).catch(function (e) { emsg.textContent = e.message; })
+        .then(function () { esave.disabled = false; });
+    });
     return li;
   }
 

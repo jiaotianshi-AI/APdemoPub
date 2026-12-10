@@ -36,10 +36,10 @@
 .nc-label { display: flex; flex-direction: column; gap: 4px; font-weight: 600; font-size: 0.9375rem; }
 .nc-reply-label { margin-top: 10px; }
 .nc-status { min-height: 44px; padding: 0 10px; border: 1px solid #94a3b8; border-radius: 10px; background: #ffffff; font: inherit; max-width: 12em; }
-.nc-reply { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid #94a3b8; border-radius: 10px; resize: vertical; background: #ffffff; color: inherit; }
+.nc-reply, .nc-edit-input { width: 100%; font: inherit; padding: 8px 10px; border: 1px solid #94a3b8; border-radius: 10px; resize: vertical; background: #ffffff; color: inherit; }
 .nc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 10px; }
 .nc-actions .btn { padding: 0 16px; }
-.nc-msg { color: var(--c-ok); font-size: 0.9375rem; }
+.nc-msg, .nc-emsg { color: var(--c-ok); font-size: 0.9375rem; }
 .more-row { margin-top: 14px; display: flex; justify-content: center; }
 .dialog-actions { margin-top: 16px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 @media (max-width: 700px) {

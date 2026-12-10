@@ -435,3 +435,51 @@ test("后台页面：手机竖屏无横向滚动；无障碍（axe）；触控�
   await anon.dispose();
   void linkSupervisor;
 });
+
+test("后台：管理员可以修改意见内容（保存、取消、不能为空、超长被拒），提意见的人看到新内容，审计日志不含内容", async ({ page, playwright, baseURL }) => {
+  const { db } = require("../server/db");
+  const prefix = uid("ED");
+  const { u1 } = await seedNotes(prefix);
+  await login(page, "e2e_admin");
+  await page.goto("/admin/notes");
+  await page.click("#filter-toggle");
+  await page.fill("#q", prefix);
+  await page.click("#filter-toggle");
+  await expect(page.locator("#summary")).toContainText("共 3 条"); // 等筛选后的列表刷新完，免得编辑到一半被重画
+  const card = page.locator("#list .note-card", { hasText: `${prefix} 按钮太小` });
+  await card.locator(".nc-toggle").click();
+  // 取消：原文不变
+  await card.getByRole("button", { name: /^编辑内容/ }).click();
+  await expect(card.locator(".nc-edit-text")).toHaveValue(`${prefix} 按钮太小`);
+  await card.locator(".nc-edit-text").fill("乱写的");
+  await card.getByRole("button", { name: "取消" }).click();
+  await expect(card.locator(".nc-text")).toHaveText(`${prefix} 按钮太小`);
+  // 空内容被拒
+  await card.getByRole("button", { name: /^编辑内容/ }).click();
+  await card.locator(".nc-edit-text").fill("   ");
+  await card.getByRole("button", { name: "保存内容" }).click();
+  await expect(card.locator(".nc-edit .nc-emsg")).toContainText("请先写点什么");
+  // 保存：详情和折叠时的预览都更新
+  await card.locator(".nc-edit-text").fill(`${prefix} 按钮太小，希望加大一点`);
+  await card.getByRole("button", { name: "保存内容" }).click();
+  await expect(card.locator(".nc-text")).toHaveText(`${prefix} 按钮太小，希望加大一点`);
+  await expect(card.locator(".nc-preview")).toHaveText(`${prefix} 按钮太小，希望加大一点`);
+  await expect(card.locator(".nc-edit")).toBeHidden();
+  // 刷新后仍是新内容；提意见的人看到新内容；审计日志记录了编辑但不含内容
+  await page.reload();
+  await page.click("#filter-toggle"); await page.fill("#q", prefix); await page.click("#filter-toggle");
+  await expect(page.locator("#summary")).toContainText("共 3 条");
+  await expect(page.locator("#list .nc-preview", { hasText: "希望加大一点" })).toHaveCount(1);
+  const owner = await loginCtx(playwright, baseURL, u1.username);
+  const mine = (await (await owner.get("/api/notes/mine")).json()).notes;
+  expect(mine.map((n) => n.text)).toContain(`${prefix} 按钮太小，希望加大一点`);
+  const log = db.prepare("SELECT * FROM audit_log WHERE action = 'note_edit' AND target_name = ?").all(u1.username);
+  expect(log.length).toBeGreaterThan(0);
+  expect(JSON.stringify(log)).not.toContain("希望加大");
+  // 接口：超长被拒，非法字段仍被拒
+  const admin = await loginCtx(playwright, baseURL, "e2e_admin");
+  const id = db.prepare("SELECT id FROM notes WHERE body LIKE ?").get(prefix + " 按钮太小%").id;
+  expect((await admin.patch("/api/admin/notes/" + id, { headers: H, data: { text: "x".repeat(2001) } })).status()).toBe(422);
+  expect((await admin.patch("/api/admin/notes/" + id, { headers: H, data: { username: "x" } })).status()).toBe(400);
+  expect((await owner.patch("/api/admin/notes/" + id, { headers: H, data: { text: "改" } })).status()).toBe(403);
+});
