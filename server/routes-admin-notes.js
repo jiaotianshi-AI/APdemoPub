@@ -3,7 +3,7 @@
 const { db, audit } = require('./db');
 const { httpError, readJson, sendJson } = require('./http');
 const { dateToIso, isoToWall } = require('./timeutil');
-const { STATUSES } = require('./routes-notes');
+const { STATUSES, cleanText } = require('./routes-notes');
 
 const MAX_REPLY = 1000;
 const EXPORT_MAX = 20000;
@@ -78,8 +78,9 @@ async function update(req, res, ctx, id) {
   const r = db.prepare('SELECT * FROM notes WHERE id = ?').get(id);
   if (!r) throw httpError(404, 'NOT_FOUND', '没有这条记录。');
   const keys = Object.keys(body);
-  if (!keys.length || keys.some((k) => !['status', 'adminReply'].includes(k))) throw httpError(400, 'BAD_FIELDS', '只能修改状态和备注。');
-  let status = r.status, reply = r.admin_reply;
+  if (!keys.length || keys.some((k) => !['status', 'adminReply', 'text'].includes(k))) throw httpError(400, 'BAD_FIELDS', '只能修改内容、状态和备注。');
+  let status = r.status, reply = r.admin_reply, text = r.body;
+  if ('text' in body) text = cleanText(body.text);   // 与提交时同样的规则：不能为空，最多 2000 字
   if ('status' in body) {
     if (!STATUSES.includes(body.status)) throw httpError(422, 'INVALID_STATUS', '状态不正确。');
     status = body.status;
@@ -88,7 +89,8 @@ async function update(req, res, ctx, id) {
     if (typeof body.adminReply !== 'string' || Array.from(body.adminReply).length > MAX_REPLY) throw httpError(422, 'INVALID_REPLY', `备注必须是文字，最多 ${MAX_REPLY} 个字。`);
     reply = body.adminReply.replace(/\u0000/g, '').trim();
   }
-  db.prepare('UPDATE notes SET status = ?, admin_reply = ?, updated_at = ? WHERE id = ?').run(status, reply, new Date().toISOString(), id);
+  db.prepare('UPDATE notes SET body = ?, status = ?, admin_reply = ?, updated_at = ? WHERE id = ?').run(text, status, reply, new Date().toISOString(), id);
+  if (text !== r.body) audit(ctx.account.username, 'note_edit', r.username, `#${id}`); // 审计日志不记录内容
   if (status !== r.status) audit(ctx.account.username, 'note_status', r.username, `#${id} ${r.status} → ${status}`);
   sendJson(res, 200, { note: adminView(db.prepare('SELECT * FROM notes WHERE id = ?').get(id)) });
 }
