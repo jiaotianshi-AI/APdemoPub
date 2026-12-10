@@ -58,3 +58,8 @@ button, input, select { font: inherit; color: inherit; }
 .auth-card .brand { margin-bottom: 12px; }
 .auth-card .brand .logo { font-size: 1.5rem; }
 @media (max-width: 560px) { .auth-card .brand .slogan { display: inline; font-size: 1rem; } }
+
+/* 顶栏里的“退出登录”（logout-btn.js 加的） */
+.logout-top { min-height: 44px; min-width: 44px; padding: 0 16px; border: 1px solid var(--c-primary); border-radius: 22px; background: var(--c-card); color: var(--c-primary-dark); font: inherit; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.logout-top:hover { background: var(--c-primary-soft); }
+.logout-top:disabled { opacity: 0.6; cursor: default; }

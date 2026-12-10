@@ -24,7 +24,7 @@ const WRITING_HOME_CSP = PAGE_CSP.replace("img-src 'self' data:", "img-src 'self
 // 未登录也能访问的文件（登录页本身需要）
 const PUBLIC_FILES = new Set(['/assets/css/auth.css', '/assets/js/login.js']);
 // 修改初始密码前允许访问的文件
-const CHANGE_PW_FILES = new Set(['/assets/css/auth.css', '/assets/js/change-password.js']);
+const CHANGE_PW_FILES = new Set(['/assets/css/auth.css', '/assets/js/change-password.js', '/assets/js/page-common.js']);
 // 仅特定角色可取的文件
 const ROLE_FILES = {
   '/assets/css/admin.css': 'admin', '/assets/js/admin.js': 'admin', '/assets/js/admin-ai.js': 'admin', '/assets/js/admin-writing.js': 'admin',
