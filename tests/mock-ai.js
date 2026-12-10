@@ -53,6 +53,45 @@ function analysisJson(allText) {
   return JSON.stringify({ summary: `模拟分析：共 ${rows.length} 个知识点。`, strengths: rows.length > 2 ? [rows[rows.length - 1][0] + " 掌握得不错"] : [], weaknesses: weak, next_steps: "模拟建议：每天一题继续。" });
 }
 
+// 题库导入：1) 整理 zip 里的文件（<zip_files>）：按文件名约定配对。
+//   2019_Q1.pdf = FRQ 第 1 题；2019_Q1_scoring.pdf = 它的评分标准；2019_MCQ_07.pdf = 选择题第 7 题；2019_mcq_answers.pdf = 2019 年答案表；其他 = 忽略（含 BADORGANIZE 时返回乱七八糟的下标）
+function bankOrganizeJson(allText) {
+  const lines = [...allText.matchAll(/^\[(\d+)\] (.*?) \| text:/gm)].map((m) => ({ i: Number(m[1]), name: m[2] }));
+  if (allText.includes("BADORGANIZE")) return JSON.stringify({ questions: [{ question_index: 999, rubric_index: -1, year: 2019, number: "1", type: "frq" }], answer_keys: [{ file_index: -5, year: 0 }], ignored: [] });
+  const base = (n) => n.split("/").pop();
+  const questions = [], keys = [], ignored = [];
+  const used = new Set();
+  for (const f of lines) {
+    const b = base(f.name);
+    let m = /^(\d{4})_Q(\d+)\.pdf$/i.exec(b);
+    if (m) {
+      const r = lines.find((x) => base(x.name).toLowerCase() === `${m[1]}_q${m[2]}_scoring.pdf`);
+      questions.push({ question_index: f.i, rubric_index: r ? r.i : -1, year: Number(m[1]), number: m[2], type: "frq" }); used.add(f.i); if (r) used.add(r.i); continue;
+    }
+    m = /^(\d{4})_MCQ_(\d+)\.pdf$/i.exec(b);
+    if (m) { questions.push({ question_index: f.i, rubric_index: -1, year: Number(m[1]), number: String(Number(m[2])), type: "mcq" }); used.add(f.i); continue; }
+    m = /^(\d{4})_mcq_answers\.pdf$/i.exec(b);
+    if (m) { keys.push({ file_index: f.i, year: Number(m[1]) }); used.add(f.i); }
+  }
+  for (const f of lines) if (!used.has(f.i)) ignored.push(f.i);
+  return JSON.stringify({ questions, answer_keys: keys, ignored });
+}
+// 2) 分析一道题（<knowledge_point_list>）：文档文字里的标记 TAGS=4.3,6.4（知识点编号）、ANSWER=C（PDF 里找得到答案）、MAX=8（满分）、NOTAGS、INVENT（编造知识点）、ANALYZEFAIL（返回 500）
+function bankAnalyzeJson(allText, docsText) {
+  const hint = (k) => (new RegExp("^" + k + ": (.*)$", "m").exec(allText) || [, ""])[1].trim();
+  const name = hint("file name");
+  const list = (/<knowledge_point_list>\n([\s\S]*?)\n<\/knowledge_point_list>/.exec(allText) || [, ""])[1].split("\n").filter(Boolean);
+  const mcq = /_MCQ_/i.test(name) || hint("type hint") === "mcq";
+  const tm = /TAGS=([\d.,]+)/.exec(docsText);
+  let tags = tm ? tm[1].split(",").map((c) => list.find((t) => t.startsWith(c + " ")) || c) : list.slice(0, 2);
+  if (docsText.includes("NOTAGS")) tags = [];
+  if (docsText.includes("INVENT")) tags = tags.concat(["Invented topic"]);
+  const am = /ANSWER=([A-E])/.exec(docsText);
+  const mx = /MAX=(\d+)/.exec(docsText);
+  return JSON.stringify({ type: mcq ? "mcq" : "frq", year: 0, number: "", tags, answer: mcq ? (am ? am[1] : "B") : "", answer_found_in_pdf: !!am, max_score: !mcq && mx ? Number(mx[1]) : 0 });
+}
+const docsOf = (blocks) => blocks.filter((b) => b.type === "document" || b.type === "file").map((b) => b.text || "").join("\n");
+
 // DeepSeek 文件接口（POST /deepseek/files 上传并解析、DELETE /deepseek/files/:id 删除）：记录收到的字段顺序、purpose 和文件，聊天里用 file_id 引用
 const dsFiles = new Map();
 let dsNext = 1;
@@ -155,6 +194,11 @@ function chatReply(req, res, body, cfg) {
   if (marker("BADSCORE")) return reply(res, 200, done({ content: JSON.stringify({ score: 9, feedback: "太高了" }) }), delay);
   if (allText.includes("WRITING_ROUND")) return reply(res, 200, done({ content: writingJson(allText) }), delay);
   if (allText.includes("<daily_question_data>")) return reply(res, 200, done({ content: analysisJson(allText) }), delay);
+  if (allText.includes("<zip_files>")) return reply(res, 200, done({ content: bankOrganizeJson(allText) }), delay);
+  if (allText.includes("<knowledge_point_list>")) {
+    if (docsOf(sum.blocks).includes("ANALYZEFAIL")) return reply(res, 500, { error: { message: "internal" } });
+    return reply(res, 200, done({ content: bankAnalyzeJson(allText, docsOf(sum.blocks)) }), delay);
+  }
   const m = /SCORE=([1-5])/.exec(allText);
   const score = m ? Number(m[1]) : 3;
   const text = JSON.stringify({ score, feedback: `（${cfg.name} 模拟反馈）得分点：要点齐全。评分 ${score}` });
@@ -200,6 +244,11 @@ http.createServer((req, res) => {
     if (marker("BADSCORE")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: JSON.stringify({ score: 9, feedback: "太高了" }) }] }), delay);
     if (allText.includes("WRITING_ROUND")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: writingJson(allText) }] }), delay);
     if (allText.includes("<daily_question_data>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: analysisJson(allText) }] }), delay);
+    if (allText.includes("<zip_files>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankOrganizeJson(allText) }] }), delay);
+    if (allText.includes("<knowledge_point_list>")) {
+      if (docsOf(sum.blocks).includes("ANALYZEFAIL")) return reply(res, 500, err("api_error", "internal"));
+      return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankAnalyzeJson(allText, docsOf(sum.blocks)) }] }), delay);
+    }
     const m = /SCORE=([1-5])/.exec(allText);
     const score = m ? Number(m[1]) : 3;
     const fenced = marker("FENCED"); // 模型把 JSON 包在 ``` 里的情况

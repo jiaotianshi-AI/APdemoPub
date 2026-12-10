@@ -382,6 +382,85 @@ CREATE TABLE IF NOT EXISTS dq_reports (
 CREATE INDEX IF NOT EXISTS idx_dq_reports_student ON dq_reports (student_id, id);
 `);
 if (startVersion < 12) db.exec('PRAGMA user_version = 12');
+// 13 = 题库（阶段 1）：题库、题目、导入任务、作答记录（使用日志；阶段 2 的测试和每日练习都往里写）
+db.exec(`
+CREATE TABLE IF NOT EXISTS bq_banks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',          -- JSON：这个题库的知识点词表；AI 和管理员只能从里面选
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_bq_banks_name ON bq_banks (name COLLATE NOCASE);
+
+CREATE TABLE IF NOT EXISTS bq_jobs (       -- 一次 zip 导入
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bank_id INTEGER NOT NULL REFERENCES bq_banks(id) ON DELETE CASCADE,
+  created_by TEXT NOT NULL DEFAULT '',
+  source_name TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued','extracting','organizing','analyzing','done','error')),
+  total_files INTEGER NOT NULL DEFAULT 0,
+  message TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS bq_questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  bank_id INTEGER NOT NULL REFERENCES bq_banks(id) ON DELETE CASCADE,
+  job_id INTEGER REFERENCES bq_jobs(id) ON DELETE SET NULL,
+  year INTEGER,
+  number TEXT NOT NULL DEFAULT '',
+  qtype TEXT NOT NULL DEFAULT 'frq' CHECK (qtype IN ('mcq','frq')),
+  question_file_id INTEGER NOT NULL REFERENCES files(id),
+  rubric_file_id INTEGER REFERENCES files(id),   -- 评分标准；选择题也可能是“同年的答案表”（多道题共用一个文件）
+  tags TEXT NOT NULL DEFAULT '[]',
+  answer_key TEXT NOT NULL DEFAULT '',            -- 选择题正确选项 A–E
+  answer_source TEXT NOT NULL DEFAULT '' CHECK (answer_source IN ('', 'pdf', 'ai', 'admin')),
+  max_score INTEGER,                              -- FRQ 满分（原始分），阶段 2 用
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','analyzing','done','error')),
+  flags TEXT NOT NULL DEFAULT '[]',               -- JSON：需要检查的地方，如 answer_by_ai / no_answer / no_tags / no_year
+  ai_error TEXT NOT NULL DEFAULT '',
+  source_name TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bq_q_bank ON bq_questions (bank_id, year, number);
+CREATE INDEX IF NOT EXISTS idx_bq_q_status ON bq_questions (status);
+
+CREATE TABLE IF NOT EXISTS bq_job_files (   -- 导入时从 zip 里取出的每个 PDF，及 AI 整理后的角色
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL REFERENCES bq_jobs(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  file_id INTEGER NOT NULL REFERENCES files(id),
+  year INTEGER,                                   -- 答案表适用的年份（0/空 = 不确定）
+  role TEXT NOT NULL DEFAULT '' CHECK (role IN ('', 'question', 'rubric', 'key', 'unmatched'))
+);
+CREATE INDEX IF NOT EXISTS idx_bq_jf_job ON bq_job_files (job_id);
+
+CREATE TABLE IF NOT EXISTS bq_attempts (    -- 作答记录 = 使用日志
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id INTEGER REFERENCES bq_questions(id) ON DELETE SET NULL,
+  bank_id INTEGER REFERENCES bq_banks(id) ON DELETE SET NULL,
+  student_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+  student_name TEXT NOT NULL,                   -- 账号名快照：账号删除后记录仍保留
+  source TEXT NOT NULL DEFAULT 'test' CHECK (source IN ('test', 'practice')),
+  source_id INTEGER,
+  answer_text TEXT NOT NULL DEFAULT '',
+  answer_option TEXT NOT NULL DEFAULT '',
+  score REAL,
+  max_score REAL,
+  ai_feedback TEXT NOT NULL DEFAULT '',
+  seconds INTEGER NOT NULL DEFAULT 0,
+  answered_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bq_att_q ON bq_attempts (question_id);
+CREATE INDEX IF NOT EXISTS idx_bq_att_student ON bq_attempts (student_id, answered_at);
+CREATE INDEX IF NOT EXISTS idx_bq_att_time ON bq_attempts (answered_at);
+`);
+if (startVersion < 13) db.exec('PRAGMA user_version = 13');
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 
 // 事务辅助：fn 抛异常则回滚

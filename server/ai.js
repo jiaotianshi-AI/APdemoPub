@@ -384,4 +384,57 @@ async function askJson(cfg, { system, user, schema, maxTokens }) {
   return { json: extractJson(text), model: model || cfg.model, provider: r.p.id, inputTokens: usage.i, outputTokens: usage.o };
 }
 
-module.exports = { askJson, AiError, PROVIDERS, GRADE_SCHEMA, validateBaseUrl, resolve, test, grade, extractPdfText };
+/* ---------- 通用：带 PDF 的 JSON 请求（题库导入用：读题目 / 评分标准 PDF，返回结构化结果） ---------- */
+// pdfs: [{ label: '题目', buf: Buffer }]；返回 { json, model, provider, inputTokens, outputTokens }
+async function askJsonPdf(cfg, { system, user, pdfs, schema, maxTokens }) {
+  const r = resolve(cfg);
+  const list = pdfs || [];
+  const total = list.reduce((n, p) => n + p.buf.length, 0);
+  if (total > MAX_TOTAL_BYTES) throw new AiError('AI_TOO_LARGE', 'PDF 文件加起来太大，AI 服务无法处理（总共不能超过约 24MB）。', 413);
+  const textMode = system + '\n\nReply with ONLY one JSON object (no other text) that matches this JSON schema:\n' + JSON.stringify(schema);
+  const limit = maxTokens || 4000;
+  let text, model, usage;
+  if (r.p.kind === 'anthropic') {
+    const parts = [];
+    for (const p of list) parts.push({ type: 'text', text: `【${p.label}（PDF）】` }, pdfPart(p.buf));
+    parts.push({ type: 'text', text: user });
+    const base = { model: cfg.model, max_tokens: limit, system, messages: [{ role: 'user', content: parts }] };
+    let data;
+    try { data = await anthropicCall(r, cfg.apiKey, Object.assign({ output_config: { format: { type: 'json_schema', schema } } }, base)); } catch (e) {
+      if (e && e.httpStatus === 400 && /output_config|structured|json_schema|format/i.test(e.apiMessage || '')) data = await anthropicCall(r, cfg.apiKey, Object.assign({}, base, { system: textMode }));
+      else throw e;
+    }
+    if (data.stop_reason === 'refusal') throw new AiError('AI_REFUSED', 'AI 拒绝处理这个文件。');
+    if (data.stop_reason === 'max_tokens') throw new AiError('AI_TRUNCATED', 'AI 的回答被截断了。');
+    text = anthropicText(data); model = data.model; usage = { i: data.usage && data.usage.input_tokens, o: data.usage && data.usage.output_tokens };
+  } else {
+    const uploaded = [];
+    try {
+      let content;
+      if (r.pdfFiles) {
+        content = [];
+        for (const p of list) { const id = await deepseekUpload(r, cfg.apiKey, p.buf, 'file.pdf'); uploaded.push(id); content.push({ type: 'text', text: `【${p.label}（PDF）】` }, { type: 'file', file_id: id }); }
+        content.push({ type: 'text', text: user });
+      } else if (r.pdfNative) {
+        content = [];
+        for (const p of list) content.push({ type: 'text', text: `【${p.label}（PDF）】` }, { type: 'file', file: { filename: 'file.pdf', file_data: 'data:application/pdf;base64,' + p.buf.toString('base64') } });
+        content.push({ type: 'text', text: user });
+      } else {
+        let s = '';
+        for (const p of list) s += `【${p.label}（PDF 里的文字）】\n<document>\n${await extractPdfText(p.buf, p.label + ' PDF')}\n</document>\n\n`;
+        content = s + user;
+      }
+      const wantSchema = r.p.json === 'schema';
+      const base = Object.assign({ model: cfg.model, messages: [{ role: 'system', content: wantSchema ? system : textMode }, { role: 'user', content }] }, tokenLimit(r.p, limit));
+      if (r.p.id === 'deepseek') base.thinking = { type: 'disabled' };
+      const data = await openaiJson(r, cfg, base, schema, 'result', textMode);
+      const ch = data.choices[0];
+      if ((ch.message && ch.message.refusal) || ch.finish_reason === 'content_filter') throw new AiError('AI_REFUSED', 'AI 拒绝处理这个文件。');
+      if (ch.finish_reason === 'length') throw new AiError('AI_TRUNCATED', 'AI 的回答被截断了。');
+      text = openaiText(data); model = data.model; usage = { i: data.usage && data.usage.prompt_tokens, o: data.usage && data.usage.completion_tokens };
+    } finally { if (uploaded.length) await deepseekDelete(r, cfg.apiKey, uploaded); }
+  }
+  return { json: extractJson(text), model: model || cfg.model, provider: r.p.id, inputTokens: usage.i, outputTokens: usage.o };
+}
+
+module.exports = { askJson, askJsonPdf, AiError, PROVIDERS, GRADE_SCHEMA, validateBaseUrl, resolve, test, grade, extractPdfText };

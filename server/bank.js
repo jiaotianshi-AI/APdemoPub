@@ -1,0 +1,354 @@
+'use strict';
+// 题库（阶段 1）：题库、题目、zip 导入（解压 → AI 整理配对 → AI 逐题分析）、后台队列。
+// 导入在服务器后台逐步进行，状态都存在数据库里；服务器重启后会接着做。
+const fs = require('fs');
+const path = require('path');
+const { db, audit } = require('./db');
+const config = require('./config');
+const files = require('./files');
+const ai = require('./ai');
+const zip = require('./zip');
+const daily = require('./daily');
+
+const ORGANIZE_CHUNK = 60;       // 一次让 AI 整理多少个文件名
+const ANALYZE_PARALLEL = 2;      // 同时分析几道题
+const SNIPPET_CHARS = 160;
+const MAX_TAGS_PER_QUESTION = 4;
+const RETRY_MS = Number(process.env.BANK_RETRY_MS || 3000);
+const RETRYABLE = new Set(['AI_RATE_LIMITED', 'AI_UNAVAILABLE', 'AI_TIMEOUT', 'AI_UNREACHABLE']);
+
+/* ---------- AP Biology 默认知识点词表（College Board 课程大纲 Unit 1–8 的主题） ---------- */
+const AP_BIO_TAGS = [
+  '1.1 Structure of Water and Hydrogen Bonding', '1.2 Elements of Life', '1.3 Introduction to Biological Macromolecules', '1.4 Properties of Biological Macromolecules', '1.5 Structure and Function of Biological Macromolecules', '1.6 Nucleic Acids',
+  '2.1 Cell Structure: Subcellular Components', '2.2 Cell Structure and Function', '2.3 Cell Size', '2.4 Plasma Membranes', '2.5 Membrane Permeability', '2.6 Membrane Transport', '2.7 Facilitated Diffusion', '2.8 Tonicity and Osmoregulation', '2.9 Mechanisms of Transport', '2.10 Cell Compartmentalization', '2.11 Origins of Cell Compartmentalization',
+  '3.1 Enzyme Structure', '3.2 Enzyme Catalysis', '3.3 Environmental Impacts on Enzyme Function', '3.4 Cellular Energy', '3.5 Photosynthesis', '3.6 Cellular Respiration', '3.7 Fitness',
+  '4.1 Cell Communication', '4.2 Introduction to Signal Transduction', '4.3 Signal Transduction', '4.4 Changes in Signal Transduction Pathways', '4.5 Feedback', '4.6 Cell Cycle', '4.7 Regulation of the Cell Cycle',
+  '5.1 Meiosis', '5.2 Meiosis and Genetic Diversity', '5.3 Mendelian Genetics', '5.4 Non-Mendelian Genetics', '5.5 Environmental Effects on Phenotype', '5.6 Chromosomal Inheritance',
+  '6.1 DNA and RNA Structure', '6.2 DNA Replication', '6.3 Transcription and RNA Processing', '6.4 Translation', '6.5 Regulation of Gene Expression', '6.6 Gene Expression and Cell Specialization', '6.7 Mutations', '6.8 Biotechnology',
+  '7.1 Introduction to Natural Selection', '7.2 Natural Selection', '7.3 Artificial Selection', '7.4 Population Genetics', '7.5 Hardy-Weinberg Equilibrium', '7.6 Evidence of Evolution', '7.7 Common Ancestry', '7.8 Continuing Evolution', '7.9 Phylogeny', '7.10 Speciation', '7.11 Extinction', '7.12 Variations in Populations', '7.13 Origins of Life on Earth',
+  '8.1 Responses to the Environment', '8.2 Energy Flow Through Ecosystems', '8.3 Population Ecology', '8.4 Effect of Density of Populations', '8.5 Community Ecology', '8.6 Biodiversity', '8.7 Disruptions to Ecosystems'
+];
+
+/* ---------- 小工具 ---------- */
+const parseArr = (s) => { try { const v = JSON.parse(s); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch (e) { return []; } };
+const keyOf = (t) => String(t).trim().toLowerCase();
+const now = () => new Date().toISOString();
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// 词表：去掉空行和重复（不区分大小写），每条最多 80 字，最多 300 条
+function cleanTagList(list) {
+  const out = [], seen = new Set();
+  for (const raw of list) {
+    const t = String(raw).replace(/\s+/g, ' ').trim();
+    if (!t || seen.has(keyOf(t))) continue;
+    if (Array.from(t).length > 80) return { error: `知识点“${t.slice(0, 20)}…”太长（最多 80 个字）。` };
+    seen.add(keyOf(t)); out.push(t);
+  }
+  if (out.length > 300) return { error: '知识点最多 300 条。' };
+  return { tags: out };
+}
+
+// 把 AI / 管理员给的知识点对到词表里的写法；对不上的丢掉。允许只写开头的编号（如 "4.3"）
+function matchTags(given, vocab) {
+  const byKey = new Map(vocab.map((t) => [keyOf(t), t]));
+  const out = [];
+  for (const g of given) {
+    let hit = byKey.get(keyOf(g));
+    if (!hit) {
+      const code = /^\s*(\d+(?:\.\d+)?)\b/.exec(String(g));
+      if (code) hit = vocab.find((t) => t.startsWith(code[1] + ' ') || t === code[1]);
+    }
+    if (hit && !out.includes(hit)) out.push(hit);
+    if (out.length >= MAX_TAGS_PER_QUESTION) break;
+  }
+  return out;
+}
+
+const naturalSort = (a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
+
+function questionView(r) {
+  return {
+    id: r.id, bankId: r.bank_id, year: r.year, number: r.number, type: r.qtype, tags: parseArr(r.tags),
+    answerKey: r.answer_key, answerSource: r.answer_source, maxScore: r.max_score, status: r.status, flags: parseArr(r.flags),
+    error: r.ai_error, sourceName: r.source_name, enabled: !!r.enabled,
+    questionFileId: r.question_file_id, rubricFileId: r.rubric_file_id, jobId: r.job_id, createdAt: r.created_at
+  };
+}
+
+/* ---------- 导入任务 ---------- */
+const zipPathFor = (jobId) => path.join(config.uploadDir, `import-${jobId}.zip`);
+
+function createJob(bankId, tmpZipPath, sourceName, actor) {
+  const id = Number(db.prepare('INSERT INTO bq_jobs (bank_id, created_by, source_name, status, created_at) VALUES (?, ?, ?, ?, ?)').run(bankId, actor, String(sourceName).slice(0, 200), 'queued', now()).lastInsertRowid);
+  fs.renameSync(tmpZipPath, zipPathFor(id));
+  audit(actor, 'bank_import', String(bankId), `job #${id}`);
+  kick();
+  return id;
+}
+
+function failJob(job, message) {
+  db.prepare("UPDATE bq_jobs SET status = 'error', message = ?, finished_at = ? WHERE id = ?").run(String(message).slice(0, 500), now(), job.id);
+  fs.unlink(zipPathFor(job.id), () => {});
+}
+
+async function extractJob(job) {
+  db.prepare("UPDATE bq_jobs SET status = 'extracting' WHERE id = ?").run(job.id);
+  const file = zipPathFor(job.id);
+  // 上次中断后重新开始：先清掉这次已经取出的文件，免得重复
+  const old = db.prepare('SELECT file_id FROM bq_job_files WHERE job_id = ?').all(job.id).map((r) => r.file_id);
+  if (old.length) { db.prepare('DELETE FROM bq_job_files WHERE job_id = ?').run(job.id); files.deleteIfUnreferenced(old); }
+  let entries;
+  try { entries = zip.listEntries(file); } catch (e) { return failJob(job, e instanceof zip.ZipError ? e.message : '压缩包无法读取。'); }
+  const wanted = entries.filter((e) => {
+    if (e.isDir || !/\.pdf$/i.test(e.name)) return false;
+    const base = e.name.split('/').pop();
+    return !e.name.startsWith('__MACOSX/') && !base.startsWith('.');
+  }).sort((a, b) => naturalSort(a.name, b.name));
+  if (!wanted.length) return failJob(job, '压缩包里没有找到 PDF 文件。');
+  if (wanted.length > 2000) return failJob(job, `压缩包里的 PDF 太多（${wanted.length} 个，上限 2000），请分成几个小包再传。`);
+  let skipped = 0, n = 0;
+  const ins = db.prepare('INSERT INTO bq_job_files (job_id, name, file_id) VALUES (?, ?, ?)');
+  for (const e of wanted) {
+    try {
+      const buf = zip.readEntry(file, e, { maxBytes: config.maxUploadBytes });
+      const fid = files.saveBuffer(buf, e.name.split('/').pop(), null);
+      ins.run(job.id, e.name.slice(0, 300), fid);
+      n++;
+    } catch (err) { skipped++; }
+    if (n % 20 === 0) await new Promise((r) => setImmediate(r));
+  }
+  fs.unlink(file, () => {});
+  if (!n) return failJob(job, '压缩包里的 PDF 都无法读取（可能损坏，或单个文件超过大小上限）。');
+  db.prepare("UPDATE bq_jobs SET status = 'organizing', total_files = ?, message = ? WHERE id = ?").run(n, skipped ? `有 ${skipped} 个文件无法读取，已跳过。` : '', job.id);
+}
+
+const ORGANIZE_SCHEMA = {
+  type: 'object',
+  properties: {
+    questions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { question_index: { type: 'integer' }, rubric_index: { type: 'integer' }, year: { type: 'integer' }, number: { type: 'string' }, type: { type: 'string', enum: ['mcq', 'frq', 'unknown'] } },
+        required: ['question_index', 'rubric_index', 'year', 'number', 'type'], additionalProperties: false
+      }
+    },
+    answer_keys: { type: 'array', items: { type: 'object', properties: { file_index: { type: 'integer' }, year: { type: 'integer' } }, required: ['file_index', 'year'], additionalProperties: false } },
+    ignored: { type: 'array', items: { type: 'integer' } }
+  },
+  required: ['questions', 'answer_keys', 'ignored'],
+  additionalProperties: false
+};
+const ORGANIZE_SYSTEM = (subject) => `You organise the files of a zip archive of ${subject || 'AP'} exam practice questions. Each file is a PDF, shown with its path inside the zip and the beginning of its text.
+Decide the role of every file:
+- a single exam question (one question per PDF) -> goes in "questions";
+- the scoring guideline / rubric / sample answers of one question -> give its index as "rubric_index" of the question it belongs to (same year and number); use -1 when the question has no rubric in this list;
+- an answer-key table covering many multiple-choice questions of one year -> goes in "answer_keys" (year 0 if it covers all years or the year is unknown);
+- anything else (cover pages, whole exams containing many questions, notes) -> goes in "ignored".
+For each question give: "year" (4-digit exam year, 0 if unknown), "number" (the question number as written, e.g. "3" or "2a"; "" if unknown), "type" ("mcq" multiple choice, "frq" free response, "unknown" if you cannot tell).
+Use only what the file names and texts show; do not guess. Every index you use must be one of the indexes given. A file may appear in only one role. Reply in JSON.`;
+
+async function snippetOf(fileId) {
+  try {
+    const row = db.prepare('SELECT stored_name FROM files WHERE id = ?').get(fileId);
+    const text = await ai.extractPdfText(fs.readFileSync(files.pathFor(row.stored_name)), 'x');
+    return text.replace(/\s+/g, ' ').trim().slice(0, SNIPPET_CHARS);
+  } catch (e) { return ''; }
+}
+
+async function withRetry(fn) {
+  let last;
+  for (let i = 0; i < 3; i++) {
+    try { return await fn(); } catch (e) {
+      last = e;
+      if (!(e && RETRYABLE.has(e.code))) throw e;
+      await sleep(RETRY_MS * (i + 1));
+    }
+  }
+  throw last;
+}
+
+async function organizeJob(job) {
+  const bank = db.prepare('SELECT * FROM bq_banks WHERE id = ?').get(job.bank_id);
+  if (!bank) return failJob(job, '题库已被删除。');
+  const cfg = daily.aiConfig();
+  if (!cfg) return failJob(job, 'AI 还没有配置，请先在“AI 评分设置”里填写，然后重新导入。');
+  const rows = db.prepare('SELECT * FROM bq_job_files WHERE job_id = ?').all(job.id).sort((a, b) => naturalSort(a.name, b.name));
+  const mkQ = db.prepare(`INSERT INTO bq_questions (bank_id, job_id, year, number, qtype, question_file_id, rubric_file_id, source_name, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`);
+  const setRole = db.prepare('UPDATE bq_job_files SET role = ?, year = ? WHERE id = ?');
+  try {
+    for (let start = 0; start < rows.length; start += ORGANIZE_CHUNK) {
+      const chunk = rows.slice(start, start + ORGANIZE_CHUNK);
+      const lines = [];
+      for (let i = 0; i < chunk.length; i++) lines.push(`[${i}] ${chunk[i].name} | text: ${await snippetOf(chunk[i].file_id) || '(none)'}`);
+      const r = await withRetry(() => ai.askJson(cfg, { system: ORGANIZE_SYSTEM(bank.subject || bank.name), user: '<zip_files>\n' + lines.join('\n') + '\n</zip_files>', schema: ORGANIZE_SCHEMA, maxTokens: 8000 }));
+      const used = new Set();
+      const ok = (i) => Number.isInteger(i) && i >= 0 && i < chunk.length && !used.has(i);
+      const res = r.json || {};
+      for (const q of Array.isArray(res.questions) ? res.questions : []) {
+        if (!q || !ok(q.question_index)) continue;
+        used.add(q.question_index);
+        let rubric = null;
+        if (ok(q.rubric_index)) { rubric = chunk[q.rubric_index]; used.add(q.rubric_index); setRole.run('rubric', null, rubric.id); }
+        const f = chunk[q.question_index];
+        setRole.run('question', null, f.id);
+        const year = Number.isInteger(q.year) && q.year >= 1990 && q.year <= 2100 ? q.year : null;
+        const number = typeof q.number === 'string' ? q.number.trim().slice(0, 20) : '';
+        mkQ.run(job.bank_id, job.id, year, number, q.type === 'mcq' ? 'mcq' : 'frq', f.file_id, rubric ? rubric.file_id : null, f.name.split('/').pop().slice(0, 200), now(), now());
+      }
+      for (const k of Array.isArray(res.answer_keys) ? res.answer_keys : []) {
+        if (!k || !ok(k.file_index)) continue;
+        used.add(k.file_index);
+        setRole.run('key', Number.isInteger(k.year) && k.year >= 1990 ? k.year : 0, chunk[k.file_index].id);
+      }
+      for (let i = 0; i < chunk.length; i++) if (!used.has(i)) setRole.run('unmatched', null, chunk[i].id);
+    }
+  } catch (e) {
+    return failJob(job, e instanceof ai.AiError ? e.message : 'AI 整理文件时出错了，请稍后重试。');
+  }
+  const n = db.prepare('SELECT COUNT(*) AS n FROM bq_questions WHERE job_id = ?').get(job.id).n;
+  if (!n) return failJob(job, 'AI 没有从这些文件里识别出题目。请检查文件名和内容，或改为单题上传。');
+  db.prepare("UPDATE bq_jobs SET status = 'analyzing' WHERE id = ?").run(job.id);
+}
+
+// “需要检查”的标记：没有知识点 / 没有年度 / 没有题号 / 选择题没有答案 / 答案是 AI 判断的 / FRQ 没有评分标准
+function computeFlags(q) {
+  const flags = [];
+  if (!(Array.isArray(q.tags) ? q.tags : parseArr(q.tags)).length) flags.push('no_tags');
+  if (!q.year) flags.push('no_year');
+  if (!q.number) flags.push('no_number');
+  if (q.qtype === 'mcq' && !q.answer_key) flags.push('no_answer');
+  if (q.qtype === 'mcq' && q.answer_source === 'ai') flags.push('answer_by_ai');
+  if (q.qtype === 'frq' && !q.rubric_file_id) flags.push('no_rubric');
+  return flags;
+}
+
+/* ---------- 逐题分析 ---------- */
+const ANALYZE_SCHEMA = {
+  type: 'object',
+  properties: {
+    type: { type: 'string', enum: ['mcq', 'frq'] },
+    year: { type: 'integer' },
+    number: { type: 'string' },
+    tags: { type: 'array', items: { type: 'string' } },
+    answer: { type: 'string' },
+    answer_found_in_pdf: { type: 'boolean' },
+    max_score: { type: 'integer' }
+  },
+  required: ['type', 'year', 'number', 'tags', 'answer', 'answer_found_in_pdf', 'max_score'],
+  additionalProperties: false
+};
+const ANALYZE_SYSTEM = (subject) => `You catalogue one ${subject || 'AP'} exam question for a question bank. You get the question PDF and, when available, its scoring guideline or an answer-key table (PDF).
+Return:
+- "type": "mcq" (multiple choice) or "frq" (free response).
+- "year": the 4-digit exam year (use the hint if the PDF does not say; 0 if unknown). "number": the question number (e.g. "3", "2a"; "" if unknown).
+- "tags": 1 to ${MAX_TAGS_PER_QUESTION} knowledge points that the question really tests, copied EXACTLY from the given list, most relevant first. Never invent a tag.
+- "answer": for a multiple-choice question, the correct option letter (A-E). First look for it in the PDFs given (answer key, scoring guideline, or marked in the question). If it is not there, work it out yourself with your own knowledge and set "answer_found_in_pdf" to false. For free-response questions use "" and false.
+- "max_score": for a free-response question, the maximum raw points if the scoring guideline states it, otherwise 0.
+Base everything on the documents. Reply in JSON.`;
+
+const analyzing = new Set();
+async function analyzeQuestion(id) {
+  const q = db.prepare('SELECT * FROM bq_questions WHERE id = ?').get(id);
+  if (!q || analyzing.has(id)) return;
+  analyzing.add(id);
+  const fail = (msg) => db.prepare("UPDATE bq_questions SET status = 'error', ai_error = ?, updated_at = ? WHERE id = ?").run(String(msg).slice(0, 500), now(), id);
+  try {
+    db.prepare("UPDATE bq_questions SET status = 'analyzing', ai_error = '' WHERE id = ?").run(id);
+    const bank = db.prepare('SELECT * FROM bq_banks WHERE id = ?').get(q.bank_id);
+    const cfg = daily.aiConfig();
+    if (!bank) return fail('题库已被删除。');
+    if (!cfg) return fail('AI 还没有配置，请管理员在“AI 评分设置”里填写。');
+    const vocab = parseArr(bank.tags);
+    const rd = (fid) => { const f = db.prepare('SELECT * FROM files WHERE id = ?').get(fid); return fs.readFileSync(files.pathFor(f.stored_name)); };
+    let rubricId = q.rubric_file_id;
+    if (!rubricId && q.job_id) { // 没有自己的评分标准：看看同一次导入里有没有同年的答案表
+      const keys = db.prepare("SELECT * FROM bq_job_files WHERE job_id = ? AND role = 'key'").all(q.job_id);
+      const k = keys.find((x) => q.year && x.year === q.year) || keys.find((x) => !x.year);
+      if (k) rubricId = k.file_id;
+    }
+    const pdfs = [{ label: 'Question', buf: rd(q.question_file_id) }];
+    if (rubricId) pdfs.push({ label: 'Scoring guideline or answer key', buf: rd(rubricId) });
+    const user = `<hints>\nfile name: ${q.source_name}\nyear hint: ${q.year || 'unknown'}\nnumber hint: ${q.number || 'unknown'}\ntype hint: ${q.qtype}\n</hints>\n\n<knowledge_point_list>\n${vocab.join('\n')}\n</knowledge_point_list>`;
+    let r;
+    try {
+      r = await withRetry(() => ai.askJsonPdf(cfg, { system: ANALYZE_SYSTEM(bank.subject || bank.name), user, pdfs, schema: ANALYZE_SCHEMA, maxTokens: 2000 }));
+    } catch (e) { return fail(e instanceof ai.AiError ? e.message : 'AI 分析出错了，请稍后重试。'); }
+    const j = r.json || {};
+    const qtype = j.type === 'mcq' ? 'mcq' : j.type === 'frq' ? 'frq' : q.qtype;
+    const year = q.year || (Number.isInteger(j.year) && j.year >= 1990 && j.year <= 2100 ? j.year : null);
+    const number = q.number || (typeof j.number === 'string' ? j.number.trim().slice(0, 20) : '');
+    const tags = matchTags(Array.isArray(j.tags) ? j.tags : [], vocab);
+    let answer = '', source = '';
+    if (qtype === 'mcq') {
+      const a = String(j.answer || '').trim().toUpperCase().match(/[A-E]/);
+      if (a) { answer = a[0]; source = j.answer_found_in_pdf === true ? 'pdf' : 'ai'; }
+    }
+    const flags = computeFlags({ tags, year, number, qtype, answer_key: answer, answer_source: source, rubric_file_id: qtype === 'mcq' ? rubricId : q.rubric_file_id });
+    const maxScore = qtype === 'frq' && Number.isInteger(j.max_score) && j.max_score > 0 && j.max_score <= 100 ? j.max_score : null;
+    db.prepare(`UPDATE bq_questions SET qtype = ?, year = ?, number = ?, tags = ?, answer_key = ?, answer_source = ?, max_score = ?, rubric_file_id = ?,
+      status = 'done', flags = ?, ai_error = '', updated_at = ? WHERE id = ?`)
+      .run(qtype, year, number, JSON.stringify(tags), answer, source, maxScore, qtype === 'mcq' ? rubricId : q.rubric_file_id, JSON.stringify(flags), now(), id);
+  } catch (e) {
+    fail('分析出错了：' + (e && e.message ? e.message : e));
+  } finally { analyzing.delete(id); }
+}
+
+/* ---------- 后台队列 ---------- */
+let running = false;
+function finishJobs() {
+  for (const job of db.prepare("SELECT * FROM bq_jobs WHERE status = 'analyzing'").all()) {
+    const open = db.prepare("SELECT COUNT(*) AS n FROM bq_questions WHERE job_id = ? AND status IN ('pending','analyzing')").get(job.id).n;
+    if (open) continue;
+    const bad = db.prepare("SELECT COUNT(*) AS n FROM bq_questions WHERE job_id = ? AND status = 'error'").get(job.id).n;
+    const total = db.prepare('SELECT COUNT(*) AS n FROM bq_questions WHERE job_id = ?').get(job.id).n;
+    const note = `${total} 道题已处理${bad ? `，其中 ${bad} 道分析失败（可在题目列表里“重新分析”）` : ''}。`;
+    db.prepare("UPDATE bq_jobs SET status = 'done', message = TRIM(message || ' ' || ?), finished_at = ? WHERE id = ?").run(note, now(), job.id);
+  }
+}
+async function loop() {
+  try {
+    for (;;) {
+      const job = db.prepare("SELECT * FROM bq_jobs WHERE status IN ('queued','extracting','organizing') ORDER BY id LIMIT 1").get();
+      if (job) {
+        if (job.status === 'organizing') await organizeJob(job); else await extractJob(job);
+        continue;
+      }
+      const batch = db.prepare("SELECT id FROM bq_questions WHERE status = 'pending' ORDER BY id LIMIT ?").all(ANALYZE_PARALLEL);
+      if (batch.length) { await Promise.all(batch.map((b) => analyzeQuestion(b.id))); finishJobs(); continue; }
+      finishJobs();
+      break;
+    }
+  } catch (e) { console.error('题库后台任务出错：', e && e.message); } finally {
+    running = false;
+    const more = db.prepare("SELECT 1 FROM bq_jobs WHERE status IN ('queued','extracting','organizing') UNION ALL SELECT 1 FROM bq_questions WHERE status = 'pending' LIMIT 1").get();
+    if (more && !stopped) setTimeout(kick, 1000); // 万一中途出了异常，稍后再接着做
+  }
+}
+let stopped = false;
+function kick() { if (running || stopped) return; running = true; setImmediate(loop); }
+// 服务器启动时：上次没做完的接着做
+function resume() {
+  try { // 清理中断的上传留下的临时文件
+    for (const f of fs.readdirSync(config.uploadDir)) {
+      if (/^upload-[a-f0-9]+\.tmp$/.test(f) && Date.now() - fs.statSync(path.join(config.uploadDir, f)).mtimeMs > 3600000) fs.unlinkSync(path.join(config.uploadDir, f));
+    }
+  } catch (e) { /* 忽略 */ }
+  db.prepare("UPDATE bq_questions SET status = 'pending' WHERE status = 'analyzing'").run();
+  kick();
+}
+
+/* ---------- 题目增删改 ---------- */
+function addSingle(bankId, fileId, sourceName, actor) {
+  const id = Number(db.prepare(`INSERT INTO bq_questions (bank_id, question_file_id, source_name, status, created_at, updated_at) VALUES (?, ?, ?, 'pending', ?, ?)`).run(bankId, fileId, String(sourceName).slice(0, 200), now(), now()).lastInsertRowid);
+  audit(actor, 'bank_add_question', String(bankId), `#${id}`);
+  kick();
+  return id;
+}
+function reanalyze(id) {
+  db.prepare("UPDATE bq_questions SET status = 'pending', ai_error = '', updated_at = ? WHERE id = ? AND status IN ('done','error')").run(now(), id);
+  kick();
+}
+
+module.exports = { computeFlags, AP_BIO_TAGS, cleanTagList, matchTags, parseArr, questionView, createJob, addSingle, reanalyze, resume, kick, zipPathFor, naturalSort, stop() { stopped = true; } };

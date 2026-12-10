@@ -1,0 +1,337 @@
+'use strict';
+// 管理员的题库：建库、导入 zip、题目列表与修改、查看 PDF、使用记录（日志）与 CSV 导出
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { db, audit } = require('./db');
+const config = require('./config');
+const files = require('./files');
+const zip = require('./zip');
+const bank = require('./bank');
+const { httpError, readJson, sendJson } = require('./http');
+const { dateToIso, isoToWall } = require('./timeutil');
+
+const now = () => new Date().toISOString();
+const EXPORT_MAX = 50000;
+
+function bankRow(id) {
+  const b = Number.isInteger(id) ? db.prepare('SELECT * FROM bq_banks WHERE id = ?').get(id) : null;
+  if (!b) throw httpError(404, 'NOT_FOUND', '没有这个题库。');
+  return b;
+}
+function questionRow(id) {
+  const q = Number.isInteger(id) ? db.prepare('SELECT * FROM bq_questions WHERE id = ?').get(id) : null;
+  if (!q) throw httpError(404, 'NOT_FOUND', '没有这道题。');
+  return q;
+}
+function bankView(b) {
+  const c = db.prepare(`SELECT COUNT(*) AS total, SUM(status = 'done') AS done, SUM(status = 'error') AS err, SUM(status IN ('pending','analyzing')) AS open, SUM(enabled = 1) AS enabled FROM bq_questions WHERE bank_id = ?`).get(b.id);
+  const attempts = db.prepare('SELECT COUNT(*) AS n FROM bq_attempts WHERE bank_id = ?').get(b.id).n;
+  return { id: b.id, name: b.name, subject: b.subject, tags: bank.parseArr(b.tags), createdAt: b.created_at, counts: { total: c.total, done: c.done || 0, error: c.err || 0, open: c.open || 0, enabled: c.enabled || 0 }, attempts };
+}
+
+function cleanBankFields(body, { partial }) {
+  const out = {};
+  if (!partial || 'name' in body) {
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!name || Array.from(name).length > 60) throw httpError(422, 'INVALID_NAME', '题库名称必须填写，最多 60 个字。');
+    out.name = name;
+  }
+  if (!partial || 'subject' in body) {
+    const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+    if (Array.from(subject).length > 60) throw httpError(422, 'INVALID_SUBJECT', '科目最多 60 个字。');
+    out.subject = subject;
+  }
+  if (!partial || 'tags' in body) {
+    if (!Array.isArray(body.tags) || body.tags.some((t) => typeof t !== 'string')) throw httpError(422, 'INVALID_TAGS', '知识点词表格式不对。');
+    const r = bank.cleanTagList(body.tags);
+    if (r.error) throw httpError(422, 'INVALID_TAGS', r.error);
+    out.tags = r.tags;
+  }
+  return out;
+}
+
+function listBanks(res) {
+  sendJson(res, 200, { banks: db.prepare('SELECT * FROM bq_banks ORDER BY name COLLATE NOCASE').all().map(bankView), defaultTags: { 'AP Biology': bank.AP_BIO_TAGS } });
+}
+
+async function createBank(req, res, ctx) {
+  const f = cleanBankFields(await readJson(req), { partial: false });
+  if (db.prepare('SELECT 1 FROM bq_banks WHERE name = ? COLLATE NOCASE').get(f.name)) throw httpError(409, 'NAME_TAKEN', '已经有同名的题库。');
+  const id = Number(db.prepare('INSERT INTO bq_banks (name, subject, tags, created_by, created_at) VALUES (?, ?, ?, ?, ?)').run(f.name, f.subject, JSON.stringify(f.tags), ctx.account.username, now()).lastInsertRowid);
+  audit(ctx.account.username, 'bank_create', f.name);
+  sendJson(res, 201, { bank: bankView(bankRow(id)) });
+}
+
+async function updateBank(req, res, ctx, id) {
+  const b = bankRow(id);
+  const body = await readJson(req);
+  if (!Object.keys(body).length || Object.keys(body).some((k) => !['name', 'subject', 'tags'].includes(k))) throw httpError(400, 'BAD_FIELDS', '只能修改名称、科目和知识点词表。');
+  const f = cleanBankFields(body, { partial: true });
+  if (f.name && db.prepare('SELECT 1 FROM bq_banks WHERE name = ? COLLATE NOCASE AND id != ?').get(f.name, id)) throw httpError(409, 'NAME_TAKEN', '已经有同名的题库。');
+  db.prepare('UPDATE bq_banks SET name = ?, subject = ?, tags = ? WHERE id = ?').run(f.name ?? b.name, f.subject ?? b.subject, f.tags ? JSON.stringify(f.tags) : b.tags, id);
+  audit(ctx.account.username, 'bank_update', b.name);
+  sendJson(res, 200, { bank: bankView(bankRow(id)) });
+}
+
+function deleteBank(res, ctx, id) {
+  const b = bankRow(id);
+  if (db.prepare('SELECT 1 FROM bq_attempts WHERE bank_id = ? LIMIT 1').get(id)) throw httpError(409, 'HAS_ATTEMPTS', '这个题库已经有学生答题记录，不能删除。可以把题目逐个停用。');
+  const fileIds = new Set();
+  for (const r of db.prepare('SELECT question_file_id, rubric_file_id FROM bq_questions WHERE bank_id = ?').all(id)) { fileIds.add(r.question_file_id); if (r.rubric_file_id) fileIds.add(r.rubric_file_id); }
+  for (const r of db.prepare('SELECT file_id FROM bq_job_files WHERE job_id IN (SELECT id FROM bq_jobs WHERE bank_id = ?)').all(id)) fileIds.add(r.file_id);
+  db.prepare('DELETE FROM bq_questions WHERE bank_id = ?').run(id);
+  db.prepare('DELETE FROM bq_banks WHERE id = ?').run(id); // 导入任务和文件记录随之删除
+  files.deleteIfUnreferenced([...fileIds]);
+  audit(ctx.account.username, 'bank_delete', b.name);
+  sendJson(res, 200, { ok: true });
+}
+
+/* ---------- 导入 ---------- */
+function jobView(j) {
+  const c = db.prepare(`SELECT COUNT(*) AS total, SUM(status = 'pending') AS pending, SUM(status = 'analyzing') AS analyzing, SUM(status = 'done') AS done, SUM(status = 'error') AS err FROM bq_questions WHERE job_id = ?`).get(j.id);
+  const unmatched = db.prepare("SELECT name FROM bq_job_files WHERE job_id = ? AND role = 'unmatched' ORDER BY id LIMIT 200").all(j.id).map((r) => r.name);
+  return { id: j.id, bankId: j.bank_id, status: j.status, sourceName: j.source_name, totalFiles: j.total_files, message: j.message, createdAt: j.created_at, finishedAt: j.finished_at,
+    counts: { questions: c.total, pending: c.pending || 0, analyzing: c.analyzing || 0, done: c.done || 0, error: c.err || 0 }, unmatched };
+}
+
+// 接收 zip（原始请求体），先存成临时文件，检查文件头和目录，再交给后台处理
+function receiveZip(req) {
+  return new Promise((resolve, reject) => {
+    const declared = Number(req.headers['content-length'] || 0);
+    if (declared > config.maxZipBytes) return reject(httpError(413, 'FILE_TOO_LARGE', `压缩包不能超过 ${Math.round(config.maxZipBytes / 1048576)}MB。`));
+    const tmp = path.join(config.uploadDir, 'upload-' + crypto.randomBytes(8).toString('hex') + '.tmp');
+    const out = fs.createWriteStream(tmp, { flags: 'wx', mode: 0o600 });
+    let size = 0, head = Buffer.alloc(0), failed = false;
+    const fail = (err) => { if (failed) return; failed = true; out.destroy(); fs.unlink(tmp, () => {}); req.resume(); reject(err); };
+    req.on('data', (chunk) => {
+      if (failed) return;
+      size += chunk.length;
+      if (head.length < 4) head = Buffer.concat([head, chunk.subarray(0, 4 - head.length)]);
+      if (size > config.maxZipBytes) return fail(httpError(413, 'FILE_TOO_LARGE', `压缩包不能超过 ${Math.round(config.maxZipBytes / 1048576)}MB。`));
+      if (!out.write(chunk)) { req.pause(); out.once('drain', () => req.resume()); }
+    });
+    req.on('error', () => fail(httpError(400, 'UPLOAD_FAILED', '上传中断，请重试。')));
+    req.on('aborted', () => fail(httpError(400, 'UPLOAD_FAILED', '上传中断，请重试。')));
+    req.on('end', () => {
+      if (failed) return;
+      out.end(() => {
+        if (size === 0 || head.readUInt32LE(0) !== 0x04034b50) { fs.unlink(tmp, () => {}); return reject(httpError(422, 'NOT_ZIP', '这不是有效的 zip 文件。')); }
+        resolve(tmp);
+      });
+    });
+  });
+}
+
+async function importZip(req, res, ctx, bankId) {
+  bankRow(bankId);
+  const open = db.prepare("SELECT 1 FROM bq_jobs WHERE bank_id = ? AND status IN ('queued','extracting','organizing','analyzing')").get(bankId);
+  if (open) throw httpError(409, 'JOB_RUNNING', '这个题库还有一次导入没有处理完，请等它完成后再导入。');
+  const tmp = await receiveZip(req);
+  let name = '';
+  try { name = decodeURIComponent(String(req.headers['x-file-name'] || '')); } catch (e) { name = ''; }
+  name = files.cleanName(name || 'questions.zip').replace(/\.pdf$/i, '');
+  try {
+    const entries = zip.listEntries(tmp);
+    if (!entries.some((e) => !e.isDir && /\.pdf$/i.test(e.name))) throw new zip.ZipError('NO_PDF', '压缩包里没有找到 PDF 文件。');
+  } catch (e) {
+    fs.unlink(tmp, () => {});
+    throw httpError(422, (e && e.code) || 'BAD_ZIP', e instanceof zip.ZipError ? e.message : '压缩包无法读取。');
+  }
+  const jobId = bank.createJob(bankId, tmp, name, ctx.account.username);
+  sendJson(res, 202, { job: jobView(db.prepare('SELECT * FROM bq_jobs WHERE id = ?').get(jobId)) });
+}
+
+function latestJob(res, bankId) {
+  bankRow(bankId);
+  const j = db.prepare('SELECT * FROM bq_jobs WHERE bank_id = ? ORDER BY id DESC LIMIT 1').get(bankId);
+  sendJson(res, 200, { job: j ? jobView(j) : null });
+}
+
+/* ---------- 题目 ---------- */
+function listQuestions(res, bankId, url) {
+  bankRow(bankId);
+  const q = url.searchParams;
+  const where = ['bank_id = ?'], args = [bankId];
+  const year = q.get('year'); if (year) { where.push('year = ?'); args.push(Number(year) || -1); }
+  const type = q.get('type'); if (type) { if (!['mcq', 'frq'].includes(type)) throw httpError(422, 'INVALID_TYPE', '类型不正确。'); where.push('qtype = ?'); args.push(type); }
+  const status = q.get('status');
+  if (status === 'check') where.push("(flags != '[]' OR status = 'error')");
+  else if (status) { if (!['pending', 'analyzing', 'done', 'error'].includes(status)) throw httpError(422, 'INVALID_STATUS', '状态不正确。'); where.push('status = ?'); args.push(status); }
+  const tag = (q.get('tag') || '').trim();
+  if (tag) { where.push("EXISTS (SELECT 1 FROM json_each(bq_questions.tags) WHERE json_each.value = ? COLLATE NOCASE)"); args.push(tag); }
+  const text = (q.get('q') || '').trim();
+  if (text) { const like = '%' + text.replace(/[\\%_]/g, (c) => '\\' + c) + '%'; where.push("(source_name LIKE ? ESCAPE '\\' OR number LIKE ? ESCAPE '\\' OR CAST(id AS TEXT) = ?)"); args.push(like, like, text.replace(/^#/, '')); }
+  const limit = Math.min(Math.max(Number(q.get('limit')) || 50, 1), 200), offset = Math.max(Number(q.get('offset')) || 0, 0);
+  const sql = where.join(' AND ');
+  const rows = db.prepare(`SELECT * FROM bq_questions WHERE ${sql} ORDER BY year DESC, CAST(number AS INTEGER), number, id LIMIT ? OFFSET ?`).all(...args, limit, offset);
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM bq_questions WHERE ${sql}`).get(...args).n;
+  const years = db.prepare('SELECT DISTINCT year FROM bq_questions WHERE bank_id = ? AND year IS NOT NULL ORDER BY year DESC').all(bankId).map((r) => r.year);
+  sendJson(res, 200, { questions: rows.map(bank.questionView), total, years });
+}
+
+async function addQuestion(req, res, ctx, bankId) {
+  bankRow(bankId);
+  const f = await files.saveUpload(req, ctx.account.id);
+  const id = bank.addSingle(bankId, f.id, f.name, ctx.account.username);
+  sendJson(res, 201, { question: bank.questionView(questionRow(id)) });
+}
+
+async function updateQuestion(req, res, ctx, id) {
+  const q = questionRow(id);
+  const b = bankRow(q.bank_id);
+  const body = await readJson(req);
+  const allowed = ['year', 'number', 'type', 'tags', 'answerKey', 'maxScore', 'enabled'];
+  if (!Object.keys(body).length || Object.keys(body).some((k) => !allowed.includes(k))) throw httpError(400, 'BAD_FIELDS', '只能修改年度、题号、类型、知识点、答案、满分和启用状态。');
+  const n = { year: q.year, number: q.number, qtype: q.qtype, tags: bank.parseArr(q.tags), answer_key: q.answer_key, answer_source: q.answer_source, max_score: q.max_score, enabled: q.enabled, rubric_file_id: q.rubric_file_id };
+  if ('year' in body) {
+    if (body.year !== null && !(Number.isInteger(body.year) && body.year >= 1990 && body.year <= 2100)) throw httpError(422, 'INVALID_YEAR', '年度必须是 1990–2100 之间的整数，或留空。');
+    n.year = body.year;
+  }
+  if ('number' in body) {
+    if (typeof body.number !== 'string' || Array.from(body.number.trim()).length > 20) throw httpError(422, 'INVALID_NUMBER', '题号最多 20 个字。');
+    n.number = body.number.trim();
+  }
+  if ('type' in body) { if (!['mcq', 'frq'].includes(body.type)) throw httpError(422, 'INVALID_TYPE', '类型必须是选择题或 FRQ。'); n.qtype = body.type; }
+  if ('tags' in body) {
+    if (!Array.isArray(body.tags) || body.tags.some((t) => typeof t !== 'string')) throw httpError(422, 'INVALID_TAGS', '知识点格式不对。');
+    const vocab = bank.parseArr(b.tags);
+    const matched = bank.matchTags(body.tags, vocab);
+    const keys = new Set(vocab.map((t) => t.toLowerCase()));
+    if (body.tags.some((t) => !keys.has(String(t).trim().toLowerCase()))) throw httpError(422, 'UNKNOWN_TAG', '知识点必须来自这个题库的词表。');
+    n.tags = matched;
+  }
+  if ('answerKey' in body) {
+    const a = typeof body.answerKey === 'string' ? body.answerKey.trim().toUpperCase() : null;
+    if (a === null || !/^[A-E]?$/.test(a)) throw httpError(422, 'INVALID_ANSWER', '答案必须是 A–E 中的一个，或留空。');
+    if (a !== q.answer_key) { n.answer_key = a; n.answer_source = a ? 'admin' : ''; }
+  }
+  if ('maxScore' in body) {
+    if (body.maxScore !== null && !(Number.isInteger(body.maxScore) && body.maxScore >= 1 && body.maxScore <= 100)) throw httpError(422, 'INVALID_SCORE', '满分必须是 1–100 的整数，或留空。');
+    n.max_score = body.maxScore;
+  }
+  if ('enabled' in body) { if (typeof body.enabled !== 'boolean') throw httpError(422, 'INVALID_ENABLED', '启用状态不正确。'); n.enabled = body.enabled ? 1 : 0; }
+  const flags = bank.computeFlags(n);
+  db.prepare(`UPDATE bq_questions SET year = ?, number = ?, qtype = ?, tags = ?, answer_key = ?, answer_source = ?, max_score = ?, enabled = ?, flags = ?, updated_at = ? WHERE id = ?`)
+    .run(n.year, n.number, n.qtype, JSON.stringify(n.tags), n.answer_key, n.answer_source, n.max_score, n.enabled, JSON.stringify(flags), now(), id);
+  audit(ctx.account.username, 'bank_edit_question', b.name, `#${id}`);
+  sendJson(res, 200, { question: bank.questionView(questionRow(id)) });
+}
+
+function deleteQuestion(res, ctx, id) {
+  const q = questionRow(id);
+  if (db.prepare('SELECT 1 FROM bq_attempts WHERE question_id = ? LIMIT 1').get(id)) throw httpError(409, 'HAS_ATTEMPTS', '这道题已经有学生答题记录，不能删除。可以把它停用。');
+  db.prepare('DELETE FROM bq_questions WHERE id = ?').run(id);
+  files.deleteIfUnreferenced([q.question_file_id, q.rubric_file_id].filter(Boolean));
+  audit(ctx.account.username, 'bank_delete_question', String(q.bank_id), `#${id}`);
+  sendJson(res, 200, { ok: true });
+}
+
+function reanalyzeQuestion(res, ctx, id) {
+  const q = questionRow(id);
+  if (!['done', 'error'].includes(q.status)) throw httpError(409, 'BUSY', '这道题正在分析中，请稍等。');
+  bank.reanalyze(id);
+  sendJson(res, 200, { question: bank.questionView(questionRow(id)) });
+}
+
+async function setRubric(req, res, ctx, id) {
+  const q = questionRow(id);
+  const f = await files.saveUpload(req, ctx.account.id);
+  db.prepare('UPDATE bq_questions SET rubric_file_id = ?, updated_at = ? WHERE id = ?').run(f.id, now(), id);
+  const row = questionRow(id);
+  db.prepare('UPDATE bq_questions SET flags = ? WHERE id = ?').run(JSON.stringify(bank.computeFlags({ tags: bank.parseArr(row.tags), year: row.year, number: row.number, qtype: row.qtype, answer_key: row.answer_key, answer_source: row.answer_source, rubric_file_id: f.id })), id);
+  if (q.rubric_file_id) files.deleteIfUnreferenced([q.rubric_file_id]);
+  audit(ctx.account.username, 'bank_set_rubric', String(q.bank_id), `#${id}`);
+  sendJson(res, 200, { question: bank.questionView(questionRow(id)) });
+}
+
+function sendBankFile(req, res, fileId) {
+  const f = Number.isInteger(fileId) ? db.prepare('SELECT * FROM files WHERE id = ?').get(fileId) : null;
+  const used = f && db.prepare('SELECT 1 FROM bq_questions WHERE question_file_id = ? OR rubric_file_id = ? UNION ALL SELECT 1 FROM bq_job_files WHERE file_id = ? LIMIT 1').get(fileId, fileId, fileId);
+  if (!used) throw httpError(404, 'NOT_FOUND', '没有找到这个文件。');
+  files.sendPdf(req, res, f);
+}
+
+/* ---------- 使用记录 ---------- */
+function addDays(day, n) { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function logFilters(url, tz) {
+  const q = url.searchParams, where = [], args = [];
+  const bankId = q.get('bank'); if (bankId) { where.push('a.bank_id = ?'); args.push(Number(bankId) || -1); }
+  const student = (q.get('student') || '').trim(); if (student) { where.push('a.student_name = ? COLLATE NOCASE'); args.push(student); }
+  const qid = (q.get('question') || '').trim(); if (qid) { where.push('a.question_id = ?'); args.push(Number(qid.replace(/^#/, '')) || -1); }
+  const from = q.get('from'), to = q.get('to');
+  if (from) { const f = dateToIso(from, tz); if (!f) throw httpError(422, 'INVALID_DATE', '开始日期不正确。'); where.push('a.answered_at >= ?'); args.push(new Date(f.ms).toISOString()); }
+  if (to) { const t = dateToIso(to, tz) ? dateToIso(addDays(to, 1), tz) : null; if (!t) throw httpError(422, 'INVALID_DATE', '结束日期不正确。'); where.push('a.answered_at < ?'); args.push(new Date(t.ms).toISOString()); }
+  if (from && to && from > to) throw httpError(422, 'INVALID_RANGE', '开始日期不能晚于结束日期。');
+  return { sql: where.length ? 'WHERE ' + where.join(' AND ') : '', args };
+}
+const LOG_SELECT = `SELECT a.*, b.name AS bank_name, q.year AS q_year, q.number AS q_number, q.qtype AS q_type
+  FROM bq_attempts a LEFT JOIN bq_banks b ON b.id = a.bank_id LEFT JOIN bq_questions q ON q.id = a.question_id`;
+const logView = (r) => ({ id: r.id, questionId: r.question_id, bank: r.bank_name || '', year: r.q_year, number: r.q_number || '', type: r.q_type || '', student: r.student_name, source: r.source, answeredAt: r.answered_at, score: r.score, maxScore: r.max_score, seconds: r.seconds });
+
+function listLog(res, ctx, url) {
+  const f = logFilters(url, ctx.account.timezone);
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 50, 1), 200), offset = Math.max(Number(url.searchParams.get('offset')) || 0, 0);
+  const rows = db.prepare(`${LOG_SELECT} ${f.sql} ORDER BY a.answered_at DESC, a.id DESC LIMIT ? OFFSET ?`).all(...f.args, limit, offset);
+  const total = db.prepare(`SELECT COUNT(*) AS n FROM bq_attempts a ${f.sql}`).get(...f.args).n;
+  const students = db.prepare('SELECT DISTINCT student_name FROM bq_attempts ORDER BY student_name COLLATE NOCASE').all().map((r) => r.student_name);
+  sendJson(res, 200, { log: rows.map(logView), total, students, timezone: ctx.account.timezone });
+}
+
+function csvCell(v) {
+  let s = v === null || v === undefined ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; // 防 Excel 公式注入
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+}
+function exportLog(res, ctx, url) {
+  const tz = ctx.account.timezone;
+  const f = logFilters(url, tz);
+  const rows = db.prepare(`${LOG_SELECT} ${f.sql} ORDER BY a.answered_at ASC, a.id ASC LIMIT ${EXPORT_MAX + 1}`).all(...f.args);
+  if (rows.length > EXPORT_MAX) throw httpError(422, 'TOO_MANY_ROWS', `一次最多导出 ${EXPORT_MAX} 条，请缩小日期范围。`);
+  const lines = [['记录编号', '答题时间', '题库', '题目ID', '真题年度', '题号', '类型', '学生账号', '来源', '得分', '满分', '用时（秒）'].map(csvCell).join(',')];
+  for (const r of rows) {
+    const w = isoToWall(r.answered_at, tz);
+    lines.push([r.id, w ? w.replace('T', ' ') : '', r.bank_name || '', r.question_id || '', r.q_year || '', r.q_number || '', r.q_type === 'mcq' ? '选择题' : r.q_type === 'frq' ? 'FRQ' : '', r.student_name, r.source === 'practice' ? '每日练习' : '测试', r.score === null ? '' : r.score, r.max_score === null ? '' : r.max_score, r.seconds].map(csvCell).join(','));
+  }
+  const from = url.searchParams.get('from') || '', to = url.searchParams.get('to') || '';
+  audit(ctx.account.username, 'export_bank_log', null, `${from || '开头'} ~ ${to || '现在'}，${rows.length} 条`);
+  const body = '﻿' + lines.join('\r\n') + '\r\n';
+  res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Content-Disposition': `attachment; filename="focusgo-bank-log-${from ? from.replace(/-/g, '') : 'all'}-${to ? to.replace(/-/g, '') : 'all'}.csv"`, 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+
+module.exports = async function adminBankApi(req, res, pathname, ctx) {
+  const url = new URL(req.url, 'http://localhost');
+  const M = req.method;
+  if (pathname === '/api/admin/bank/banks') {
+    if (M === 'GET') return listBanks(res);
+    if (M === 'POST') return createBank(req, res, ctx);
+  }
+  let m = /^\/api\/admin\/bank\/banks\/(\d+)$/.exec(pathname);
+  if (m) {
+    if (M === 'GET') return sendJson(res, 200, { bank: bankView(bankRow(Number(m[1]))) });
+    if (M === 'PATCH') return updateBank(req, res, ctx, Number(m[1]));
+    if (M === 'DELETE') return deleteBank(res, ctx, Number(m[1]));
+  }
+  m = /^\/api\/admin\/bank\/banks\/(\d+)\/(import|questions|job)$/.exec(pathname);
+  if (m) {
+    const id = Number(m[1]);
+    if (m[2] === 'import' && M === 'POST') return importZip(req, res, ctx, id);
+    if (m[2] === 'job' && M === 'GET') return latestJob(res, id);
+    if (m[2] === 'questions' && M === 'GET') return listQuestions(res, id, url);
+    if (m[2] === 'questions' && M === 'POST') return addQuestion(req, res, ctx, id);
+  }
+  m = /^\/api\/admin\/bank\/questions\/(\d+)(?:\/(reanalyze|rubric))?$/.exec(pathname);
+  if (m) {
+    const id = Number(m[1]);
+    if (!m[2] && M === 'PATCH') return updateQuestion(req, res, ctx, id);
+    if (!m[2] && M === 'DELETE') return deleteQuestion(res, ctx, id);
+    if (m[2] === 'reanalyze' && M === 'POST') return reanalyzeQuestion(res, ctx, id);
+    if (m[2] === 'rubric' && M === 'POST') return setRubric(req, res, ctx, id);
+  }
+  m = /^\/api\/admin\/bank\/files\/(\d+)$/.exec(pathname);
+  if (m && (M === 'GET' || M === 'HEAD')) return sendBankFile(req, res, Number(m[1]));
+  if (pathname === '/api/admin/bank/log' && M === 'GET') return listLog(res, ctx, url);
+  if (pathname === '/api/admin/bank/log/export' && M === 'GET') return exportLog(res, ctx, url);
+  throw httpError(404, 'NOT_FOUND', '接口不存在。');
+};

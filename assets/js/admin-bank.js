@@ -1,0 +1,370 @@
+/* 后台：题库。所有文字都用 textContent 显示。 */
+(function () {
+  "use strict";
+  var FLAGS = { no_tags: "没有知识点", no_year: "缺年度", no_number: "缺题号", no_answer: "缺答案", answer_by_ai: "答案是 AI 判断的", no_rubric: "没有评分标准" };
+  var STATUS = { pending: "等待分析", analyzing: "分析中", done: "", error: "分析失败" };
+  var JOB = { queued: "排队中", extracting: "正在解压", organizing: "AI 正在整理文件（配对题目和评分标准）", analyzing: "AI 正在逐题分析", done: "已完成", error: "失败" };
+  var PAGE = 50;
+
+  var $ = function (id) { return document.getElementById(id); };
+  function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined && text !== null) n.textContent = text; return n; }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+
+  function api(method, path, body, raw) {
+    var opts = { method: method, credentials: "same-origin", headers: { "X-Requested-With": "apdemo" } };
+    if (raw) { opts.headers["Content-Type"] = raw.type; opts.headers["X-File-Name"] = encodeURIComponent(raw.name); opts.body = raw.file; }
+    else if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
+    return fetch(path, opts).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (res.ok) return data;
+        if (res.status === 401) window.location.href = "/login";
+        var err = new Error(data.message || "出错了，请稍后再试。");
+        err.code = data.error;
+        throw err;
+      });
+    }, function () { throw new Error("网络有问题，请稍后再试。"); });
+  }
+
+  var state = { banks: [], defaults: {}, bank: null, questions: [], total: 0, tab: "questions", tz: "", logs: [], logTotal: 0, timer: null, editing: null, confirmFn: null };
+
+  function setMsg(id, text, ok) { var n = $(id); n.textContent = text || ""; n.className = "status" + (text && !ok ? " error" : ""); }
+  function curBank() { return state.banks.filter(function (b) { return b.id === state.bank; })[0] || null; }
+
+  /* ---------- 题库 ---------- */
+  function loadBanks(select) {
+    return api("GET", "/api/admin/bank/banks").then(function (d) {
+      state.banks = d.banks; state.defaults = d.defaultTags || {};
+      if (select) state.bank = select;
+      else if (!state.bank) { try { state.bank = Number(localStorage.getItem("bankSel")) || null; } catch (e) { /* 忽略 */ } }
+      if (!curBank()) state.bank = state.banks.length ? state.banks[0].id : null;
+      try { if (state.bank) localStorage.setItem("bankSel", String(state.bank)); } catch (e) { /* 忽略 */ }
+      var sel = $("bank-select");
+      clear(sel);
+      if (!state.banks.length) { var o = el("option", "", "还没有题库，请先新建"); o.value = ""; sel.appendChild(o); }
+      state.banks.forEach(function (b) { var o = el("option", "", b.name + (b.subject ? "（" + b.subject + "）" : "")); o.value = String(b.id); sel.appendChild(o); });
+      if (state.bank) sel.value = String(state.bank);
+      sel.disabled = !state.banks.length;
+      $("edit-bank-btn").disabled = !state.bank;
+      drawSummary();
+      fillTagFilter();
+    });
+  }
+  function drawSummary() {
+    var b = curBank();
+    $("bank-summary").className = "status";
+    if (!b) { $("bank-summary").textContent = "先新建一个题库（例如 ap-bio），再导入题目。"; return; }
+    var c = b.counts;
+    $("bank-summary").textContent = "共 " + c.total + " 道题（已分析 " + c.done + "，处理中 " + c.open + "，失败 " + c.error + "，启用 " + c.enabled + "）；知识点 " + b.tags.length + " 个；学生答题记录 " + b.attempts + " 条。";
+  }
+  function fillTagFilter() {
+    var sel = $("f-tag"), cur = sel.value;
+    clear(sel);
+    var all = el("option", "", "全部"); all.value = ""; sel.appendChild(all);
+    (curBank() ? curBank().tags : []).forEach(function (t) { var o = el("option", "", t); o.value = t; sel.appendChild(o); });
+    sel.value = cur;
+  }
+
+  $("bank-select").addEventListener("change", function () { state.bank = Number($("bank-select").value) || null; $("edit-bank-btn").disabled = !state.bank; drawSummary(); fillTagFilter(); refreshAll(); });
+
+  var bankMode = "new";
+  function openBank(mode) {
+    bankMode = mode;
+    var b = mode === "edit" ? curBank() : null;
+    $("bank-dialog-title").textContent = mode === "edit" ? "名称和知识点词表" : "新建题库";
+    $("b-name").value = b ? b.name : "";
+    $("b-subject").value = b ? b.subject : "";
+    $("b-tags").value = b ? b.tags.join("\n") : "";
+    setMsg("b-msg", "");
+    $("bank-dialog").showModal();
+    $("b-name").focus();
+  }
+  $("new-bank-btn").addEventListener("click", function () { openBank("new"); });
+  $("edit-bank-btn").addEventListener("click", function () { openBank("edit"); });
+  $("b-cancel").addEventListener("click", function () { $("bank-dialog").close(); });
+  $("b-default").addEventListener("click", function () {
+    var tags = state.defaults["AP Biology"] || [];
+    $("b-tags").value = tags.join("\n");
+    if (!$("b-subject").value.trim()) $("b-subject").value = "AP Biology";
+  });
+  $("bank-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var body = { name: $("b-name").value, subject: $("b-subject").value, tags: $("b-tags").value.split("\n") };
+    $("b-save").disabled = true;
+    var req = bankMode === "edit" ? api("PATCH", "/api/admin/bank/banks/" + state.bank, body) : api("POST", "/api/admin/bank/banks", body);
+    req.then(function (d) { $("bank-dialog").close(); return loadBanks(d.bank.id).then(refreshAll); })
+      .catch(function (err) { setMsg("b-msg", err.message); })
+      .then(function () { $("b-save").disabled = false; });
+  });
+
+  /* ---------- 标签页 ---------- */
+  function showTab(t) {
+    state.tab = t;
+    ["questions", "import", "log"].forEach(function (k) { $("tab-" + k).hidden = k !== t; });
+    Array.prototype.forEach.call($("main-tabs").querySelectorAll(".tab"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-tab") === t ? "true" : "false"); });
+    refreshAll();
+  }
+  $("main-tabs").addEventListener("click", function (e) { var b = e.target.closest(".tab"); if (b) showTab(b.getAttribute("data-tab")); });
+
+  /* ---------- 导入 ---------- */
+  $("zip-file").addEventListener("change", function () {
+    var f = $("zip-file").files[0];
+    $("zip-name").textContent = f ? f.name + "（" + Math.round(f.size / 1048576 * 10) / 10 + " MB）" : "";
+    $("zip-btn").disabled = !f || !state.bank;
+  });
+  $("zip-btn").addEventListener("click", function () {
+    var f = $("zip-file").files[0];
+    if (!f || !state.bank) return;
+    $("zip-btn").disabled = true;
+    setMsg("zip-msg", "正在上传，请不要关闭页面…", true);
+    api("POST", "/api/admin/bank/banks/" + state.bank + "/import", undefined, { file: f, type: "application/zip", name: f.name })
+      .then(function () { setMsg("zip-msg", "上传完成，AI 开始处理。可以离开本页，处理会在服务器上继续。", true); $("zip-file").value = ""; $("zip-name").textContent = ""; pollJob(); })
+      .catch(function (e) { setMsg("zip-msg", e.message); $("zip-btn").disabled = false; });
+  });
+  $("single-file").addEventListener("change", function () {
+    var f = $("single-file").files[0];
+    if (!f || !state.bank) return;
+    setMsg("single-msg", "正在上传…", true);
+    api("POST", "/api/admin/bank/banks/" + state.bank + "/questions", undefined, { file: f, type: "application/pdf", name: f.name })
+      .then(function () { setMsg("single-msg", "已添加，AI 正在分析。", true); $("single-file").value = ""; refreshAll(); startPolling(); })
+      .catch(function (e) { setMsg("single-msg", e.message); });
+  });
+
+  function drawJob(j) {
+    var box = $("job-box");
+    if (!j) { box.hidden = true; return; }
+    box.hidden = false;
+    clear(box);
+    var c = j.counts;
+    box.appendChild(el("p", "job-title", "最近一次导入：" + j.sourceName + " —— " + JOB[j.status]));
+    var line = "文件 " + j.totalFiles + " 个";
+    if (c.questions) line += "；识别出 " + c.questions + " 道题（已分析 " + c.done + "，等待 " + (c.pending + c.analyzing) + "，失败 " + c.error + "）";
+    box.appendChild(el("p", "", line));
+    if (j.message) box.appendChild(el("p", j.status === "error" ? "status error" : "", j.message));
+    if (c.questions && j.status === "analyzing") {
+      var bar = el("progress"); bar.max = c.questions; bar.value = c.done + c.error; bar.setAttribute("aria-label", "分析进度");
+      box.appendChild(bar);
+    }
+    if (j.unmatched && j.unmatched.length) {
+      var d = el("details", "unmatched");
+      d.appendChild(el("summary", "", "有 " + j.unmatched.length + " 个文件没有被用上（不是单题或找不到对应的题）"));
+      var ul = el("ul");
+      j.unmatched.forEach(function (n) { ul.appendChild(el("li", "", n)); });
+      d.appendChild(ul);
+      box.appendChild(d);
+    }
+  }
+  function pollJob() {
+    if (!state.bank) { drawJob(null); return Promise.resolve(null); }
+    return api("GET", "/api/admin/bank/banks/" + state.bank + "/job").then(function (d) {
+      drawJob(d.job);
+      var active = d.job && ["queued", "extracting", "organizing", "analyzing"].indexOf(d.job.status) >= 0;
+      $("zip-btn").disabled = active || !$("zip-file").files[0];
+      if (active) startPolling();
+      return d.job;
+    }).catch(function () { return null; });
+  }
+  function startPolling() {
+    if (state.timer) return;
+    state.timer = setInterval(function () {
+      var b = state.bank;
+      Promise.all([pollJob(), loadBanks(b)]).then(function (r) {
+        var openQs = curBank() && curBank().counts.open > 0;
+        var jobActive = r[0] && ["queued", "extracting", "organizing", "analyzing"].indexOf(r[0].status) >= 0;
+        if (state.tab === "questions" || state.tab === "import") loadQuestions(true);
+        if (!openQs && !jobActive) { clearInterval(state.timer); state.timer = null; }
+      });
+    }, 3000);
+  }
+
+  /* ---------- 题目列表 ---------- */
+  function qquery() {
+    var p = new URLSearchParams();
+    [["year", "f-year"], ["type", "f-type"], ["tag", "f-tag"], ["status", "f-status"], ["q", "f-q"]].forEach(function (x) { var v = $(x[1]).value.trim(); if (v) p.set(x[0], v); });
+    return p;
+  }
+  function loadQuestions(reset) {
+    if (!state.bank) { state.questions = []; state.total = 0; drawQuestions(); return Promise.resolve(); }
+    var p = qquery();
+    p.set("limit", String(reset ? Math.max(PAGE, state.questions.length) : PAGE));
+    p.set("offset", reset ? "0" : String(state.questions.length));
+    return api("GET", "/api/admin/bank/banks/" + state.bank + "/questions?" + p.toString()).then(function (d) {
+      state.total = d.total;
+      state.questions = reset ? d.questions : state.questions.concat(d.questions);
+      var ys = $("f-year"), cur = ys.value;
+      clear(ys); var a = el("option", "", "全部"); a.value = ""; ys.appendChild(a);
+      d.years.forEach(function (y) { var o = el("option", "", String(y)); o.value = String(y); ys.appendChild(o); });
+      ys.value = cur;
+      drawQuestions();
+    }).catch(function (e) { setMsg("q-summary", e.message); });
+  }
+  function typeName(t) { return t === "mcq" ? "选择题" : "FRQ"; }
+  function qcard(q) {
+    var li = el("li", "q-card" + (q.enabled ? "" : " is-off"));
+    li.setAttribute("data-id", String(q.id));
+    var head = el("div", "q-head");
+    head.appendChild(el("span", "q-id", "#" + q.id));
+    head.appendChild(el("span", "q-main", (q.year || "年度未知") + " · " + (q.number ? "第 " + q.number + " 题" : "题号未知") + " · " + typeName(q.type)));
+    if (q.type === "mcq") head.appendChild(el("span", "q-ans", q.answerKey ? "答案 " + q.answerKey : "答案未知"));
+    if (q.type === "frq" && q.maxScore) head.appendChild(el("span", "q-ans", "满分 " + q.maxScore));
+    if (!q.enabled) head.appendChild(el("span", "chip off", "已停用"));
+    if (STATUS[q.status]) head.appendChild(el("span", "chip " + (q.status === "error" ? "bad" : "busy"), STATUS[q.status]));
+    li.appendChild(head);
+    var tags = el("div", "q-tags");
+    if (q.tags.length) q.tags.forEach(function (t) { tags.appendChild(el("span", "tag", t)); });
+    else if (q.status === "done") tags.appendChild(el("span", "muted", "（没有知识点）"));
+    li.appendChild(tags);
+    if (q.error) li.appendChild(el("p", "status error", q.error));
+    var flags = q.flags.filter(function (f) { return FLAGS[f]; });
+    if (flags.length) { var fl = el("div", "q-flags"); flags.forEach(function (f) { fl.appendChild(el("span", "chip warn", FLAGS[f])); }); li.appendChild(fl); }
+    li.appendChild(el("p", "q-src", q.sourceName));
+    var act = el("div", "q-actions");
+    var a1 = el("a", "btn small", "看题目 PDF"); a1.href = "/api/admin/bank/files/" + q.questionFileId; a1.target = "_blank"; a1.rel = "noopener noreferrer"; act.appendChild(a1);
+    if (q.rubricFileId) { var a2 = el("a", "btn small", q.type === "mcq" ? "看答案 PDF" : "看评分标准"); a2.href = "/api/admin/bank/files/" + q.rubricFileId; a2.target = "_blank"; a2.rel = "noopener noreferrer"; act.appendChild(a2); }
+    var ed = el("button", "btn small", "编辑"); ed.type = "button"; ed.setAttribute("aria-label", "编辑 #" + q.id); ed.addEventListener("click", function () { openQuestion(q); }); act.appendChild(ed);
+    if (q.status === "done" || q.status === "error") {
+      var re = el("button", "btn small", "重新分析"); re.type = "button"; re.setAttribute("aria-label", "重新分析 #" + q.id);
+      re.addEventListener("click", function () { askConfirm("重新分析 #" + q.id + "？AI 会重新识别年度、题号、类型、知识点和答案，你手工改过的内容会被覆盖。", "重新分析", function () { return api("POST", "/api/admin/bank/questions/" + q.id + "/reanalyze").then(function () { loadQuestions(true); startPolling(); }); }); });
+      act.appendChild(re);
+    }
+    var del = el("button", "btn danger small", "删除"); del.type = "button"; del.setAttribute("aria-label", "删除 #" + q.id);
+    del.addEventListener("click", function () { askConfirm("删除题目 #" + q.id + "？删除后不能恢复。", "删除", function () { return api("DELETE", "/api/admin/bank/questions/" + q.id).then(function () { loadBanks(state.bank).then(function () { loadQuestions(true); }); }); }); });
+    act.appendChild(del);
+    li.appendChild(act);
+    return li;
+  }
+  function drawQuestions() {
+    var ul = $("q-list"); clear(ul);
+    state.questions.forEach(function (q) { ul.appendChild(qcard(q)); });
+    $("q-more").hidden = state.questions.length >= state.total;
+    setMsg("q-summary", !state.bank ? "" : state.total ? "共 " + state.total + " 道题，已显示 " + state.questions.length + " 道。" : "没有符合条件的题目。去“导入”标签页上传 zip 吧。", true);
+  }
+  $("q-more").addEventListener("click", function () { loadQuestions(false); });
+  var qt = null;
+  function onQFilter() { clearTimeout(qt); qt = setTimeout(function () { loadQuestions(true); }, 250); }
+  ["f-year", "f-type", "f-tag", "f-status"].forEach(function (id) { $(id).addEventListener("change", onQFilter); });
+  $("f-q").addEventListener("input", onQFilter);
+  $("qfilters").addEventListener("submit", function (e) { e.preventDefault(); });
+
+  /* ---------- 编辑题目 ---------- */
+  function openQuestion(q) {
+    state.editing = q;
+    $("q-dialog-title").textContent = "编辑题目 #" + q.id;
+    $("e-year").value = q.year || "";
+    $("e-number").value = q.number;
+    $("e-type").value = q.type;
+    $("e-answer").value = q.answerKey || "";
+    $("e-max").value = q.maxScore || "";
+    $("e-enabled").checked = q.enabled;
+    $("e-files").textContent = "来源文件：" + q.sourceName + (q.answerSource === "ai" ? "。答案是 AI 判断的，请对照 PDF 确认。" : "");
+    $("e-tag-filter").value = "";
+    var vocab = curBank() ? curBank().tags : [];
+    var box = $("e-tags"); clear(box);
+    vocab.forEach(function (t, i) {
+      var lab = el("label", "tag-opt");
+      var cb = el("input"); cb.type = "checkbox"; cb.value = t; cb.checked = q.tags.indexOf(t) >= 0; cb.id = "e-tag-" + i;
+      lab.appendChild(cb); lab.appendChild(document.createTextNode(" " + t));
+      box.appendChild(lab);
+    });
+    syncType();
+    setMsg("e-msg", "");
+    $("q-dialog").showModal();
+  }
+  function syncType() { var m = $("e-type").value === "mcq"; $("e-answer-box").hidden = !m; $("e-max-box").hidden = m; }
+  $("e-type").addEventListener("change", syncType);
+  $("e-tag-filter").addEventListener("input", function () {
+    var k = $("e-tag-filter").value.trim().toLowerCase();
+    Array.prototype.forEach.call($("e-tags").children, function (lab) { lab.hidden = !!k && lab.textContent.toLowerCase().indexOf(k) < 0; });
+  });
+  $("e-cancel").addEventListener("click", function () { $("q-dialog").close(); });
+  $("q-form").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var q = state.editing; if (!q) return;
+    var year = $("e-year").value.trim(), max = $("e-max").value.trim();
+    if (year && !/^\d{4}$/.test(year)) return setMsg("e-msg", "年度请填 4 位数字，或留空。");
+    if (max && !/^\d{1,3}$/.test(max)) return setMsg("e-msg", "满分请填整数，或留空。");
+    var tags = Array.prototype.filter.call($("e-tags").querySelectorAll("input"), function (c) { return c.checked; }).map(function (c) { return c.value; });
+    var type = $("e-type").value;
+    var body = { year: year ? Number(year) : null, number: $("e-number").value, type: type, tags: tags, enabled: $("e-enabled").checked };
+    if (type === "mcq") body.answerKey = $("e-answer").value; else body.maxScore = max ? Number(max) : null;
+    $("e-save").disabled = true;
+    api("PATCH", "/api/admin/bank/questions/" + q.id, body).then(function () { $("q-dialog").close(); loadQuestions(true); loadBanks(state.bank); })
+      .catch(function (err) { setMsg("e-msg", err.message); })
+      .then(function () { $("e-save").disabled = false; });
+  });
+  $("e-rubric").addEventListener("change", function () {
+    var f = $("e-rubric").files[0], q = state.editing; if (!f || !q) return;
+    setMsg("e-msg", "正在上传…", true);
+    api("POST", "/api/admin/bank/questions/" + q.id + "/rubric", undefined, { file: f, type: "application/pdf", name: f.name })
+      .then(function () { setMsg("e-msg", "评分标准已更新。", true); $("e-rubric").value = ""; loadQuestions(true); })
+      .catch(function (err) { setMsg("e-msg", err.message); });
+  });
+
+  /* ---------- 确认框 ---------- */
+  function askConfirm(msg, okText, fn) {
+    $("confirm-message").textContent = msg; $("confirm-ok").textContent = okText; state.confirmFn = fn;
+    $("confirm-dialog").showModal();
+  }
+  $("confirm-cancel").addEventListener("click", function () { $("confirm-dialog").close(); });
+  $("confirm-ok").addEventListener("click", function () {
+    var fn = state.confirmFn; $("confirm-dialog").close();
+    if (fn) fn().catch(function (e) { setMsg("q-summary", e.message); });
+  });
+
+  /* ---------- 使用记录 ---------- */
+  function lquery() {
+    var p = new URLSearchParams();
+    if (state.bank) p.set("bank", String(state.bank));
+    [["student", "l-student"], ["question", "l-question"], ["from", "l-from"], ["to", "l-to"]].forEach(function (x) { var v = $(x[1]).value.trim(); if (v) p.set(x[0], v); });
+    return p;
+  }
+  function fmtTime(iso) { try { return new Intl.DateTimeFormat("zh-CN", { timeZone: state.tz || undefined, dateStyle: "medium", timeStyle: "short" }).format(new Date(iso)); } catch (e) { return iso; } }
+  function fmtSec(s) { return s >= 60 ? Math.floor(s / 60) + " 分 " + (s % 60) + " 秒" : s + " 秒"; }
+  function loadLog(reset) {
+    var p = lquery();
+    p.set("limit", String(PAGE)); p.set("offset", reset ? "0" : String(state.logs.length));
+    return api("GET", "/api/admin/bank/log?" + p.toString()).then(function (d) {
+      state.tz = d.timezone; state.logTotal = d.total;
+      state.logs = reset ? d.log : state.logs.concat(d.log);
+      var sel = $("l-student"), cur = sel.value; clear(sel);
+      var a = el("option", "", "全部"); a.value = ""; sel.appendChild(a);
+      d.students.forEach(function (s) { var o = el("option", "", s); o.value = s; sel.appendChild(o); });
+      sel.value = cur;
+      var body = $("l-body"); clear(body);
+      state.logs.forEach(function (r) {
+        var tr = el("tr");
+        tr.appendChild(el("td", "", fmtTime(r.answeredAt)));
+        tr.appendChild(el("td", "", r.student));
+        tr.appendChild(el("td", "", r.questionId ? "#" + r.questionId : "（已删除）"));
+        tr.appendChild(el("td", "", (r.year || "—") + " / " + (r.number || "—")));
+        tr.appendChild(el("td", "", r.type ? typeName(r.type) : ""));
+        tr.appendChild(el("td", "", r.source === "practice" ? "每日练习" : "测试"));
+        tr.appendChild(el("td", "", r.score === null ? "—" : r.score + (r.maxScore ? " / " + r.maxScore : "")));
+        tr.appendChild(el("td", "", fmtSec(r.seconds)));
+        body.appendChild(tr);
+      });
+      $("l-more").hidden = state.logs.length >= state.logTotal;
+      setMsg("l-summary", state.logTotal ? "共 " + state.logTotal + " 条，已显示 " + state.logs.length + " 条。" : "还没有答题记录。", true);
+    }).catch(function (e) { setMsg("l-summary", e.message); });
+  }
+  var lt = null;
+  function onLFilter() { clearTimeout(lt); lt = setTimeout(function () { loadLog(true); }, 250); }
+  ["l-student", "l-from", "l-to"].forEach(function (id) { $(id).addEventListener("change", onLFilter); });
+  $("l-question").addEventListener("input", onLFilter);
+  $("lfilters").addEventListener("submit", function (e) { e.preventDefault(); });
+  $("l-more").addEventListener("click", function () { loadLog(false); });
+  $("l-export").addEventListener("click", function () {
+    var from = $("l-from").value, to = $("l-to").value;
+    if (from && to && from > to) { setMsg("l-summary", "开始日期不能晚于结束日期。"); return; }
+    window.location.href = "/api/admin/bank/log/export?" + lquery().toString();
+  });
+
+  function refreshAll() {
+    if (state.tab === "questions") loadQuestions(true);
+    if (state.tab === "import") pollJob();
+    if (state.tab === "log") loadLog(true);
+    if (curBank() && curBank().counts.open > 0) startPolling();
+  }
+
+  api("GET", "/api/me").then(function (me) { $("whoami").textContent = "当前管理员：" + me.username; }).catch(function () { /* 忽略 */ });
+  loadBanks().then(refreshAll).catch(function (e) { setMsg("bank-summary", e.message); });
+})();

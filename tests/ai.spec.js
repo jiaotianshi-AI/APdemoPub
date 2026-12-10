@@ -4,6 +4,7 @@ const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
 const fs = require("fs");
 const { state, ANON, H, PASSWORD, uid, makeUser, makeWritingStudent, linkSupervisor, loginCtx, uploadPdf, pdf } = require("./helpers");
+const { makeZip, fakePdf } = require("./zip-helper");
 
 test.describe.configure({ mode: "serial" });
 test.beforeEach(({}, testInfo) => { test.skip(testInfo.project.name !== "chromium", "AI 设置是全局的，只在 chromium 项目里串行运行"); });
@@ -1658,5 +1659,129 @@ test("每日一题分析：AI 报告出错时（返回格式不对、拒绝、�
   expect(r.status()).toBeGreaterThanOrEqual(400);
   expect((await (await d.s.get(`/api/supervisor/daily/students/${d.stu.id}/analysis`)).json()).report).toBeNull();
   await configure(admin, { apiKey: KEY });
+  await admin.dispose();
+});
+
+
+/* ================= 题库：zip 导入（AI 整理配对 + 逐题分析） ================= */
+async function bankWith(admin, tags) {
+  const r = await admin.post("/api/admin/bank/banks", { headers: H, data: { name: uid("imp"), subject: "AP Biology", tags: tags || ["1.1 Structure of Water", "3.2 Enzyme Catalysis", "3.3 Environmental Impacts on Enzyme Function", "4.3 Signal Transduction", "6.4 Translation"] } });
+  expect(r.status(), await r.text()).toBe(201);
+  return (await r.json()).bank;
+}
+const importZip = (admin, bankId, buf) => admin.post(`/api/admin/bank/banks/${bankId}/import`, { headers: { ...H, "Content-Type": "application/zip", "X-File-Name": encodeURIComponent("真题.zip") }, data: buf });
+async function waitJob(admin, bankId, ok = ["done", "error"]) {
+  for (let i = 0; i < 120; i++) {
+    const j = (await (await admin.get(`/api/admin/bank/banks/${bankId}/job`)).json()).job;
+    if (j && ok.includes(j.status)) return j;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error("导入任务没有在 30 秒内完成");
+}
+const bankQs = async (admin, bankId) => (await (await admin.get(`/api/admin/bank/banks/${bankId}/questions?limit=200`)).json()).questions;
+
+test("题库导入：zip → AI 配对题目和评分标准 → 逐题分析（年度题号类型、知识点只能来自词表、选择题答案在 PDF 里找，找不到由 AI 判断并标记）", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const b = await bankWith(admin);
+  const buf = makeZip([
+    { name: "ap/2019_Q1.pdf", data: fakePdf("TAGS=4.3,6.4 MAX=8") },
+    { name: "ap/2019_Q1_scoring.pdf", data: fakePdf("scoring guideline") },
+    { name: "ap/2019_Q2.pdf", data: fakePdf("NOTAGS MAX=6") },
+    { name: "ap/2019_Q3.pdf", data: fakePdf("ANALYZEFAIL") },
+    { name: "ap/2019_MCQ_07.pdf", data: fakePdf("TAGS=3.2 ANSWER=C") },
+    { name: "ap/2019_MCQ_08.pdf", data: fakePdf("TAGS=3.3") },
+    { name: "ap/2019_mcq_answers.pdf", data: fakePdf("ANSWER=D") },
+    { name: "ap/2020_MCQ_01.pdf", data: fakePdf("TAGS=1.1 INVENT") },
+    { name: "ap/readme.pdf", data: fakePdf("cover page") },
+    { name: "ap/notes.txt", data: "not a pdf" },
+    { name: "__MACOSX/ap/._2019_Q1.pdf", data: "mac junk" },
+    { name: "ap/", data: "" }
+  ]);
+  const r = await importZip(admin, b.id, buf);
+  expect(r.status(), await r.text()).toBe(202);
+  expect((await r.json()).job.sourceName).toBe("真题.zip");
+  const job = await waitJob(admin, b.id);
+  const fin = (await (await admin.get(`/api/admin/bank/banks/${b.id}/job`)).json()).job;
+  expect(fin.status, fin.message).toBe("done");
+  expect(job.totalFiles).toBe(9);                       // 9 个 PDF；txt、目录、__MACOSX 都不算
+  const qs = await bankQs(admin, b.id);
+  const by = (y, n) => qs.find((q) => q.year === y && q.number === n);
+  const q1 = by(2019, "1");
+  expect(qs.length).toBe(6);
+  expect([q1.type, q1.status, q1.maxScore]).toEqual(["frq", "done", 8]);
+  expect(q1.tags).toEqual(["4.3 Signal Transduction", "6.4 Translation"]);      // 按编号对到词表里的写法
+  expect(q1.rubricFileId).toBeTruthy();                // 评分标准配对成功
+  expect(q1.flags).toEqual([]);
+  const q2 = by(2019, "2");
+  expect([q2.status, q2.tags, q2.flags]).toEqual(["done", [], ["no_tags", "no_rubric"]]);
+  const q3 = by(2019, "3");
+  expect(q3.status).toBe("error");
+  expect(q3.error).toContain("暂时不可用");
+  const m7 = by(2019, "7"), m8 = by(2019, "8"), m20 = by(2020, "1");
+  expect([m7.type, m7.answerKey, m7.answerSource, m7.tags]).toEqual(["mcq", "C", "pdf", ["3.2 Enzyme Catalysis"]]);
+  expect([m8.answerKey, m8.answerSource, m8.rubricFileId !== null]).toEqual(["D", "pdf", true]); // 答案来自同年的答案表
+  expect([m20.answerKey, m20.answerSource, m20.tags, m20.flags]).toEqual(["B", "ai", ["1.1 Structure of Water"], ["answer_by_ai"]]); // 找不到答案：AI 判断并标记；编造的知识点被丢弃
+  expect(fin.unmatched).toEqual(["ap/readme.pdf"]);
+  expect(fin.message).toContain("分析失败");
+  // 发给 AI 的内容：整理时有文件名清单；分析时有词表和 PDF
+  const rq = await reqs(request);
+  const org = rq.filter((x) => (x.blocks || []).some((bl) => (bl.text || "").includes("<zip_files>")));
+  expect(org.length).toBeGreaterThanOrEqual(1);
+  expect(org[0].blocks.map((bl) => bl.text).join("\n")).toContain("[0] ap/2019_MCQ_07.pdf");
+  const ana = rq.filter((x) => (x.blocks || []).some((bl) => (bl.text || "").includes("<knowledge_point_list>")));
+  expect(ana.length).toBeGreaterThanOrEqual(6);
+  expect(ana.some((x) => x.blocks.filter((bl) => bl.type === "document").length === 2)).toBe(true); // 题目 + 评分标准
+  expect(ana[0].blocks.map((bl) => bl.text || "").join("\n")).toContain("4.3 Signal Transduction");
+  // 手工改答案 → 来源“管理员”；重新分析一道题（Q2）后恢复为 AI 的结果
+  const pr = await admin.patch(`/api/admin/bank/questions/${m20.id}`, { headers: H, data: { answerKey: "E" } });
+  expect((await pr.json()).question).toMatchObject({ answerKey: "E", answerSource: "admin", flags: [] });
+  expect((await admin.post(`/api/admin/bank/questions/${q2.id}/reanalyze`, { headers: H })).status()).toBe(200);
+  for (let i = 0; i < 40; i++) { if ((await bankQs(admin, b.id)).find((q) => q.id === q2.id).status === "done") break; await new Promise((r) => setTimeout(r, 250)); }
+  expect((await bankQs(admin, b.id)).find((q) => q.id === q2.id).status).toBe("done");
+  await admin.dispose();
+});
+
+test("题库导入：AI 整理给出无效下标 → 任务失败并说明；AI 密钥无效 → 任务失败并说明；失败后可以重新导入", async ({ playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  const b = await bankWith(admin);
+  await importZip(admin, b.id, makeZip([{ name: "BADORGANIZE_a.pdf", data: fakePdf("x") }, { name: "BADORGANIZE_b.pdf", data: fakePdf("y") }]));
+  let j = await waitJob(admin, b.id);
+  expect(j.status).toBe("error");
+  expect(j.message).toContain("没有从这些文件里识别出题目");
+  expect((await bankQs(admin, b.id)).length).toBe(0);
+  await configure(admin, { apiKey: BAD_KEY });
+  expect((await importZip(admin, b.id, makeZip([{ name: "2019_Q1.pdf", data: fakePdf("TAGS=4.3") }]))).status()).toBe(202);
+  j = await waitJob(admin, b.id);
+  expect(j.status).toBe("error");
+  expect(j.message).toMatch(/密钥|拒绝/);
+  await configure(admin, { apiKey: KEY });
+  expect((await importZip(admin, b.id, makeZip([{ name: "2019_Q1.pdf", data: fakePdf("TAGS=4.3") }]))).status()).toBe(202);
+  j = await waitJob(admin, b.id);
+  expect(j.status, j.message).toBe("done");
+  expect((await bankQs(admin, b.id)).length).toBe(1);
+  await admin.dispose();
+});
+
+test("题库：添加单题（上传 PDF → AI 分析）和补充评分标准", async ({ playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  const b = await bankWith(admin);
+  const up = (url, buf, name) => admin.post(url, { headers: { ...H, "Content-Type": "application/pdf", "X-File-Name": encodeURIComponent(name) }, data: buf });
+  const r = await up(`/api/admin/bank/banks/${b.id}/questions`, fakePdf("TAGS=6.4 MAX=4"), "第4题.pdf");
+  expect(r.status(), await r.text()).toBe(201);
+  const id = (await r.json()).question.id;
+  let q;
+  for (let i = 0; i < 40; i++) { q = (await bankQs(admin, b.id)).find((x) => x.id === id); if (q.status === "done") break; await new Promise((s) => setTimeout(s, 250)); }
+  expect([q.status, q.type, q.tags, q.maxScore, q.year]).toEqual(["done", "frq", ["6.4 Translation"], 4, null]);
+  expect(q.flags).toEqual(expect.arrayContaining(["no_year", "no_number", "no_rubric"]));
+  const rr = await up(`/api/admin/bank/questions/${id}/rubric`, fakePdf("rubric"), "评分标准.pdf");
+  expect(rr.status()).toBe(200);
+  const q2 = (await rr.json()).question;
+  expect(q2.rubricFileId).toBeTruthy();
+  expect(q2.flags).not.toContain("no_rubric");
+  expect((await up(`/api/admin/bank/banks/${b.id}/questions`, Buffer.from("not a pdf"), "x.pdf")).status()).toBe(422);
   await admin.dispose();
 });

@@ -36,7 +36,9 @@ function saveUpload(req, uploaderId) {
       AND NOT EXISTS (SELECT 1 FROM assessment_files af WHERE af.file_id = f.id)
       AND NOT EXISTS (SELECT 1 FROM question_rubrics qr WHERE qr.file_id = f.id)
       AND NOT EXISTS (SELECT 1 FROM dq_questions dq WHERE dq.question_file_id = f.id OR dq.rubric_file_id = f.id)
-      AND NOT EXISTS (SELECT 1 FROM dq_assignments da WHERE da.answer_file_id = f.id)`).get(uploaderId).n;
+      AND NOT EXISTS (SELECT 1 FROM dq_assignments da WHERE da.answer_file_id = f.id)
+      AND NOT EXISTS (SELECT 1 FROM bq_questions bq WHERE bq.question_file_id = f.id OR bq.rubric_file_id = f.id)
+      AND NOT EXISTS (SELECT 1 FROM bq_job_files bj WHERE bj.file_id = f.id)`).get(uploaderId).n;
     if (pending >= config.maxPendingUploads) return reject(httpError(429, 'TOO_MANY_PENDING', '有太多还没使用的文件，请先提交或删除后再上传。'));
 
     const storedName = crypto.randomBytes(16).toString('hex') + '.pdf';
@@ -79,6 +81,16 @@ function saveUpload(req, uploaderId) {
   });
 }
 
+// 把内存里的 PDF 保存成一个文件（题库导入用）；调用方保证内容以 %PDF- 开头
+function saveBuffer(buf, originalName, uploaderId) {
+  if (!Buffer.isBuffer(buf) || buf.length === 0 || buf.subarray(0, 5).toString('latin1') !== '%PDF-') throw new Error('NOT_PDF');
+  const storedName = crypto.randomBytes(16).toString('hex') + '.pdf';
+  fs.writeFileSync(pathFor(storedName), buf, { flag: 'wx', mode: 0o600 });
+  const info = db.prepare('INSERT INTO files (stored_name, original_name, size, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?)')
+    .run(storedName, cleanName(originalName), buf.length, uploaderId, new Date().toISOString());
+  return Number(info.lastInsertRowid);
+}
+
 function removeFileRow(row) {
   db.prepare('DELETE FROM files WHERE id = ?').run(row.id);
   fs.unlink(pathFor(row.stored_name), () => {});
@@ -87,9 +99,10 @@ function removeFileRow(row) {
 // 关联被移除后调用：没有任何测试再用这个文件时，立即删除
 function deleteIfUnreferenced(fileIds) {
   const q = db.prepare(`SELECT * FROM files WHERE id = ? AND NOT EXISTS (SELECT 1 FROM assessment_files WHERE file_id = ?) AND NOT EXISTS (SELECT 1 FROM question_rubrics WHERE file_id = ?)
-    AND NOT EXISTS (SELECT 1 FROM dq_questions WHERE question_file_id = ? OR rubric_file_id = ?) AND NOT EXISTS (SELECT 1 FROM dq_assignments WHERE answer_file_id = ?)`);
+    AND NOT EXISTS (SELECT 1 FROM dq_questions WHERE question_file_id = ? OR rubric_file_id = ?) AND NOT EXISTS (SELECT 1 FROM dq_assignments WHERE answer_file_id = ?)
+    AND NOT EXISTS (SELECT 1 FROM bq_questions WHERE question_file_id = ? OR rubric_file_id = ?) AND NOT EXISTS (SELECT 1 FROM bq_job_files WHERE file_id = ?)`);
   for (const id of fileIds) {
-    const row = q.get(id, id, id, id, id, id);
+    const row = q.get(id, id, id, id, id, id, id, id, id);
     if (row) removeFileRow(row);
   }
 }
@@ -101,7 +114,9 @@ function gcFiles(graceMinutes) {
     AND NOT EXISTS (SELECT 1 FROM assessment_files af WHERE af.file_id = f.id)
     AND NOT EXISTS (SELECT 1 FROM question_rubrics qr WHERE qr.file_id = f.id)
     AND NOT EXISTS (SELECT 1 FROM dq_questions dq WHERE dq.question_file_id = f.id OR dq.rubric_file_id = f.id)
-    AND NOT EXISTS (SELECT 1 FROM dq_assignments da WHERE da.answer_file_id = f.id)`).all(cutoff);
+    AND NOT EXISTS (SELECT 1 FROM dq_assignments da WHERE da.answer_file_id = f.id)
+    AND NOT EXISTS (SELECT 1 FROM bq_questions bq WHERE bq.question_file_id = f.id OR bq.rubric_file_id = f.id)
+    AND NOT EXISTS (SELECT 1 FROM bq_job_files bj WHERE bj.file_id = f.id)`).all(cutoff);
   rows.forEach(removeFileRow);
   return rows.length;
 }
@@ -123,4 +138,4 @@ function sendPdf(req, res, f) {
   });
 }
 
-module.exports = { saveUpload, deleteIfUnreferenced, gcFiles, pathFor, sendPdf };
+module.exports = { saveUpload, saveBuffer, cleanName, deleteIfUnreferenced, gcFiles, pathFor, sendPdf };

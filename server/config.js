@@ -10,6 +10,7 @@ module.exports = {
   dbPath: process.env.APDEMO_DB || path.join(root, 'var', 'apdemo.db'),
   uploadDir: process.env.APDEMO_UPLOADS || path.join(root, 'var', 'uploads'),
   maxUploadBytes: Number(process.env.MAX_UPLOAD_BYTES || 20 * 1024 * 1024), // 单个 PDF 上限 20MB
+  maxZipBytes: Number(process.env.MAX_ZIP_BYTES || 500 * 1024 * 1024), // 题库导入的 zip 上限 500MB
   maxFilesPerRole: 10, // 每条测试的题目 / 答题 PDF 各最多 10 个
   maxPendingUploads: 40, // 每个督导者已上传但还没关联到测试的文件上限
   timezone: 'America/Vancouver',

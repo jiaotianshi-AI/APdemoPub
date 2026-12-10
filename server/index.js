@@ -33,6 +33,7 @@ const ROLE_FILES = {
   '/assets/css/daily.css': 'student', '/assets/js/daily.js': 'student', '/assets/js/pdf-view.js': 'student',
   '/assets/js/supervisor-daily.js': 'supervisor',
   '/assets/js/supervisor-analysis.js': 'supervisor',
+  '/assets/css/admin-bank.css': 'admin', '/assets/js/admin-bank.js': 'admin',
   '/assets/css/admin-notes.css': 'admin', '/assets/js/admin-notes.js': 'admin',
   '/assets/css/writing.css': 'student', '/assets/js/writing.js': 'student',
   '/assets/css/writing-home.css': 'student', '/assets/js/writing-home.js': 'student'
@@ -50,6 +51,7 @@ const PAGE_ROUTES = {
   '/writing/write': { role: 'student', direction: 'writing', file: path.join(PAGES, 'writing-write.html') },
   '/note': { role: null, file: path.join(PAGES, 'note.html') }, // 所有登录的角色都能进（意见与计划）
   '/admin/notes': { role: 'admin', file: path.join(PAGES, 'admin-notes.html') },
+  '/admin/bank': { role: 'admin', file: path.join(PAGES, 'admin-bank.html') },
   '/supervisor': { role: 'supervisor', file: path.join(PAGES, 'supervisor.html') },
   '/pending': { role: 'support', file: path.join(PAGES, 'pending.html') },
   '/admin': { role: 'admin', file: path.join(PAGES, 'admin.html') },
@@ -194,6 +196,7 @@ async function handle(req, res) {
 auth.purgeExpiredSessions();
 files.gcFiles(24 * 60);
 attempts.finalizeOverdue();
+require('./bank').resume(); // 题库导入：上次没做完的接着做
 setInterval(() => { auth.purgeExpiredSessions(); files.gcFiles(24 * 60); }, 3600 * 1000).unref();
 setInterval(() => { try { attempts.finalizeOverdue(); } catch (e) { console.error('[error] finalizeOverdue', e.message); } }, 30 * 1000).unref(); // 到时自动提交（没人访问时也会处理）
 

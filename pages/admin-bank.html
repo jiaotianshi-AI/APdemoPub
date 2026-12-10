@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>后台管理 - 题库</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/css/auth.css">
+  <link rel="stylesheet" href="/assets/css/admin.css">
+  <link rel="stylesheet" href="/assets/css/admin-bank.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="logo">FocusGo</span><span class="slogan">Focus. Steps. Progress.</span></div>
+      <nav class="admin-nav" aria-label="后台导航">
+        <a href="/admin" class="nav-link">账号管理</a>
+        <a href="/admin/ai" class="nav-link">AI 评分设置</a>
+        <a href="/admin/writing" class="nav-link">写作设置</a>
+        <a href="/admin/bank" class="nav-link" aria-current="page">题库</a>
+        <a href="/admin/notes" class="nav-link">意见与计划</a>
+      </nav>
+      <div class="topbar-right">
+        <span class="who" id="whoami"></span>
+        <button type="button" class="btn" id="logout-btn">退出登录</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="admin bank-admin">
+    <h1>题库</h1>
+    <p class="muted">一个题库对应一门课（如 AP Biology）。上传一个 zip，AI 会找出里面的题目和评分标准、识别年度题号并打知识点标签。学生答题后，每次使用都会记在“使用记录”里。</p>
+
+    <div class="bank-bar">
+      <div class="field grow">
+        <label for="bank-select">题库</label>
+        <select id="bank-select"></select>
+      </div>
+      <button type="button" class="btn primary" id="new-bank-btn">新建题库</button>
+      <button type="button" class="btn" id="edit-bank-btn" disabled>名称和知识点词表</button>
+    </div>
+    <p id="bank-summary" class="status" role="status"></p>
+
+    <div class="tabs" role="group" aria-label="题库功能" id="main-tabs">
+      <button type="button" class="tab" data-tab="questions" aria-pressed="true">题目</button>
+      <button type="button" class="tab" data-tab="import" aria-pressed="false">导入</button>
+      <button type="button" class="tab" data-tab="log" aria-pressed="false">使用记录</button>
+    </div>
+
+    <!-- 导入 -->
+    <section id="tab-import" class="panel-block" hidden aria-labelledby="import-title">
+      <h2 id="import-title">从 zip 导入</h2>
+      <p class="muted">选择一个 zip：里面放按题切开的 PDF（题目、评分标准、答案表都可以）。AI 会打开这些文件，把题目和评分标准配对，识别年度、题号、类型，并按知识点词表打标签；选择题的答案先在 PDF 里找，找不到再由 AI 判断（会标记出来请你检查）。</p>
+      <div class="actions-row">
+        <label class="btn" for="zip-file" id="zip-label">选择 zip 文件</label>
+        <input id="zip-file" type="file" accept=".zip,application/zip" class="sr-only">
+        <span id="zip-name" class="muted"></span>
+        <button type="button" class="btn primary" id="zip-btn" disabled>开始导入</button>
+      </div>
+      <p id="zip-msg" class="status" role="status"></p>
+      <div id="job-box" class="job-box" hidden aria-live="polite"></div>
+      <h3 class="sub">添加单道题</h3>
+      <p class="muted">上传一个题目 PDF，AI 会分析它；评分标准可以之后在题目上补充。</p>
+      <div class="actions-row">
+        <label class="btn" for="single-file">选择题目 PDF 并添加</label>
+        <input id="single-file" type="file" accept=".pdf,application/pdf" class="sr-only">
+        <span id="single-msg" class="status" role="status"></span>
+      </div>
+    </section>
+
+    <!-- 题目 -->
+    <section id="tab-questions" aria-labelledby="q-title">
+      <h2 id="q-title" class="sr-only">题目</h2>
+      <form class="qfilters" id="qfilters" novalidate>
+        <div class="field"><label for="f-year">年度</label><select id="f-year"><option value="">全部</option></select></div>
+        <div class="field"><label for="f-type">类型</label><select id="f-type"><option value="">全部</option><option value="mcq">选择题</option><option value="frq">FRQ</option></select></div>
+        <div class="field"><label for="f-tag">知识点</label><select id="f-tag"><option value="">全部</option></select></div>
+        <div class="field"><label for="f-status">状态</label><select id="f-status"><option value="">全部</option><option value="check">需要检查</option><option value="error">分析失败</option><option value="pending">等待分析</option></select></div>
+        <div class="field grow"><label for="f-q">文件名 / 题号 / 编号</label><input id="f-q" type="search" autocomplete="off"></div>
+      </form>
+      <p id="q-summary" class="status" role="status"></p>
+      <ul class="q-cards" id="q-list"></ul>
+      <div class="more-row"><button type="button" class="btn" id="q-more" hidden>加载更多</button></div>
+    </section>
+
+    <!-- 使用记录 -->
+    <section id="tab-log" class="panel-block" hidden aria-labelledby="log-title">
+      <h2 id="log-title">使用记录</h2>
+      <p class="muted">每次学生答题（测试或每日练习）都会记一行：题目 ID、答题时间、学生账号、得分。可以导出成 CSV。日期按你的账号时区算。</p>
+      <form class="qfilters" id="lfilters" novalidate>
+        <div class="field"><label for="l-student">学生账号</label><select id="l-student"><option value="">全部</option></select></div>
+        <div class="field"><label for="l-question">题目 ID</label><input id="l-question" type="text" inputmode="numeric" autocomplete="off"></div>
+        <div class="field"><label for="l-from">从（日期）</label><input id="l-from" type="date"></div>
+        <div class="field"><label for="l-to">到（日期，含当天）</label><input id="l-to" type="date"></div>
+        <div class="field"><button type="button" class="btn" id="l-export">导出 CSV</button></div>
+      </form>
+      <p id="l-summary" class="status" role="status"></p>
+      <div class="table-wrap"><table class="log-table">
+        <thead><tr><th scope="col">时间</th><th scope="col">学生</th><th scope="col">题目 ID</th><th scope="col">年度 / 题号</th><th scope="col">类型</th><th scope="col">来源</th><th scope="col">得分</th><th scope="col">用时</th></tr></thead>
+        <tbody id="l-body"></tbody>
+      </table></div>
+      <div class="more-row"><button type="button" class="btn" id="l-more" hidden>加载更多</button></div>
+    </section>
+  </main>
+
+  <!-- 新建 / 编辑题库 -->
+  <dialog id="bank-dialog" aria-labelledby="bank-dialog-title">
+    <form id="bank-form" novalidate>
+      <h2 id="bank-dialog-title">新建题库</h2>
+      <div class="field"><label for="b-name">题库名称</label><input id="b-name" type="text" maxlength="60" autocomplete="off" placeholder="例如 ap-bio"></div>
+      <div class="field"><label for="b-subject">科目（让 AI 知道这是哪门课）</label><input id="b-subject" type="text" maxlength="60" autocomplete="off" placeholder="例如 AP Biology"></div>
+      <div class="field">
+        <label for="b-tags">知识点词表（每行一个；AI 和你只能从这里选）</label>
+        <textarea id="b-tags" rows="10" spellcheck="false"></textarea>
+        <button type="button" class="btn small" id="b-default">填入 AP Biology 默认词表（Unit 1–8）</button>
+      </div>
+      <p id="b-msg" class="status error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="b-cancel">取消</button>
+        <button type="submit" class="btn primary" id="b-save">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 编辑题目 -->
+  <dialog id="q-dialog" aria-labelledby="q-dialog-title">
+    <form id="q-form" novalidate>
+      <h2 id="q-dialog-title">编辑题目</h2>
+      <div class="grid2">
+        <div class="field"><label for="e-year">真题年度</label><input id="e-year" type="text" inputmode="numeric" maxlength="4" autocomplete="off"></div>
+        <div class="field"><label for="e-number">题号</label><input id="e-number" type="text" maxlength="20" autocomplete="off"></div>
+        <div class="field"><label for="e-type">类型</label><select id="e-type"><option value="mcq">选择题</option><option value="frq">FRQ</option></select></div>
+        <div class="field" id="e-answer-box"><label for="e-answer">正确答案（选择题）</label><select id="e-answer"><option value="">未知</option><option>A</option><option>B</option><option>C</option><option>D</option><option>E</option></select></div>
+        <div class="field" id="e-max-box"><label for="e-max">满分（FRQ 原始分）</label><input id="e-max" type="text" inputmode="numeric" maxlength="3" autocomplete="off"></div>
+      </div>
+      <fieldset class="tag-box">
+        <legend>知识点</legend>
+        <label class="sr-only" for="e-tag-filter">筛选知识点</label>
+        <input id="e-tag-filter" type="search" placeholder="输入关键词筛选" autocomplete="off">
+        <div id="e-tags" class="tag-list"></div>
+      </fieldset>
+      <label class="check"><input type="checkbox" id="e-enabled"> 启用（停用后不会被选进测试和练习）</label>
+      <p class="muted" id="e-files"></p>
+      <div class="actions-row">
+        <label class="btn small" for="e-rubric">上传 / 替换评分标准 PDF</label>
+        <input id="e-rubric" type="file" accept=".pdf,application/pdf" class="sr-only">
+      </div>
+      <p id="e-msg" class="status error" role="alert"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="e-cancel">取消</button>
+        <button type="submit" class="btn primary" id="e-save">保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" aria-labelledby="confirm-message">
+    <div>
+      <p id="confirm-message"></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="confirm-cancel">取消</button>
+        <button type="button" class="btn danger" id="confirm-ok">确定</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script src="/assets/js/page-common.js"></script>
+  <script src="/assets/js/admin-bank.js"></script>
+</body>
+</html>

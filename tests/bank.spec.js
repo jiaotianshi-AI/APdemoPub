@@ -1,0 +1,361 @@
+// 题库（阶段 1，不需要 AI 的部分）：zip 读取、题库增删改、题目修改、PDF 查看、使用记录与导出、管理页面
+const { test, expect } = require("@playwright/test");
+const AxeBuilder = require("@axe-core/playwright").default;
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { ANON, H, PASSWORD, uid, makeUser, loginCtx, state } = require("./helpers");
+const { makeZip, fakePdf } = require("./zip-helper");
+const zip = require("../server/zip");
+const { db } = require("../server/db");
+
+test.use({ storageState: ANON });
+const adminCtx = (playwright, baseURL) => playwright.request.newContext({ baseURL, storageState: state("admin") });
+const shotDir = path.join(__dirname, "screenshots", "bank");
+
+/* ---------- zip 读取 ---------- */
+function tmpZip(buf) { const f = path.join(os.tmpdir(), "apdemo-zip-" + uid("z") + ".zip"); fs.writeFileSync(f, buf); return f; }
+
+test("zip 读取：存储和 deflate、UTF-8 与 GBK 文件名、目录条目；内容和原文一致", async () => {
+  const gbkName = Buffer.concat([Buffer.from([0xcc, 0xe2, 0xc4, 0xbf]), Buffer.from("_1.pdf")]); // “题目_1.pdf”的 GBK 编码，没有 UTF-8 标记
+  const f = tmpZip(makeZip([
+    { name: "dir/", data: "" },
+    { name: "dir/2019_Q1.pdf", data: "hello deflate ".repeat(200) },
+    { name: "存储.pdf", data: "stored", method: 0 },
+    { nameBytes: gbkName, data: "gbk" }
+  ]));
+  const list = zip.listEntries(f);
+  expect(list.map((e) => e.name)).toEqual(["dir/", "dir/2019_Q1.pdf", "存储.pdf", "题目_1.pdf"]);
+  expect(list[0].isDir).toBe(true);
+  expect(zip.readEntry(f, list[1], { maxBytes: 1e6 }).toString()).toBe("hello deflate ".repeat(200));
+  expect(zip.readEntry(f, list[2], { maxBytes: 1e6 }).toString()).toBe("stored");
+  expect(zip.readEntry(f, list[3], { maxBytes: 1e6 }).toString()).toBe("gbk");
+  fs.unlinkSync(f);
+});
+
+test("zip 读取：不是 zip、被截断、加密、解压后超过上限（压缩炸弹）都会被拒绝", async () => {
+  const bad = tmpZip(Buffer.from("this is not a zip file at all, just text."));
+  expect(() => zip.listEntries(bad)).toThrow(/不是有效的 zip/);
+  const good = makeZip([{ name: "a.pdf", data: "x".repeat(5000) }]);
+  const cut = tmpZip(good.subarray(0, good.length - 30));
+  expect(() => zip.listEntries(cut)).toThrow();
+  const enc = tmpZip(makeZip([{ name: "a.pdf", data: "secret", encrypted: true }]));
+  expect(() => zip.readEntry(enc, zip.listEntries(enc)[0], { maxBytes: 1e6 })).toThrow(/加密/);
+  const bomb = tmpZip(makeZip([{ name: "a.pdf", data: Buffer.alloc(3 * 1024 * 1024, 65) }]));
+  const e = zip.listEntries(bomb)[0];
+  expect(e.csize).toBeLessThan(10000);
+  expect(() => zip.readEntry(bomb, e, { maxBytes: 1024 * 1024 })).toThrow(/太大/);
+  // 目录里写得很小、实际很大的“说谎”条目：解压时也会被限制住
+  const liar = makeZip([{ name: "a.pdf", data: Buffer.alloc(3 * 1024 * 1024, 66) }]);
+  const lf = tmpZip(liar);
+  const le = zip.listEntries(lf)[0];
+  le.size = 10;
+  expect(() => zip.readEntry(lf, le, { maxBytes: 1024 * 1024 })).toThrow();
+  [bad, cut, enc, bomb, lf].forEach((p) => fs.unlinkSync(p));
+});
+
+/* ---------- 权限 ---------- */
+test("权限：题库接口只有管理员能用；页面只有管理员能打开", async ({ playwright, baseURL }) => {
+  const anon = await playwright.request.newContext({ baseURL, storageState: ANON });
+  expect((await anon.get("/api/admin/bank/banks")).status()).toBe(401);
+  expect((await anon.get("/admin/bank", { maxRedirects: 0 })).status()).toBe(302);
+  for (const type of ["student", "supervisor", "support"]) {
+    const u = await makeUser(type, "bk" + type.slice(0, 3), type === "student" ? "AP Biology" : undefined);
+    const c = await loginCtx(playwright, baseURL, u.username);
+    expect((await c.get("/api/admin/bank/banks")).status(), type).toBe(403);
+    expect((await c.get("/api/admin/bank/log")).status(), type).toBe(403);
+    expect((await c.get("/admin/bank", { maxRedirects: 0 })).status(), type).toBe(302);
+    expect((await c.get("/assets/js/admin-bank.js")).status(), type).toBe(403);
+  }
+  const admin = await adminCtx(playwright, baseURL);
+  expect((await admin.get("/api/admin/bank/banks")).status()).toBe(200);
+  expect((await admin.get("/admin/bank")).status()).toBe(200);
+});
+
+/* ---------- 题库 ---------- */
+async function makeBank(admin, extra) {
+  const r = await admin.post("/api/admin/bank/banks", { headers: H, data: Object.assign({ name: uid("bank"), subject: "AP Biology", tags: ["1.1 Water", "4.3 Signal Transduction", "6.4 Translation"] }, extra || {}) });
+  expect(r.status(), await r.text()).toBe(201);
+  return (await r.json()).bank;
+}
+function seedQuestion(bankId, o) {
+  const fileId = (name) => Number(db.prepare("INSERT INTO files (stored_name, original_name, size, uploaded_by, created_at) VALUES (?, ?, 10, NULL, ?)").run(require("crypto").randomBytes(16).toString("hex") + ".pdf", name, new Date().toISOString()).lastInsertRowid);
+  o = Object.assign({ year: 2019, number: "1", qtype: "frq", tags: [], status: "done", rubric: false }, o || {});
+  const q = fileId("q.pdf"), r = o.rubric ? fileId("r.pdf") : null;
+  const id = Number(db.prepare(`INSERT INTO bq_questions (bank_id, year, number, qtype, question_file_id, rubric_file_id, tags, status, source_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'q.pdf', ?, ?)`)
+    .run(bankId, o.year, o.number, o.qtype, q, r, JSON.stringify(o.tags), o.status, new Date().toISOString(), new Date().toISOString()).lastInsertRowid);
+  return { id, fileId: q, rubricId: r };
+}
+
+test("题库：新建（名称必填、不区分大小写不能重名、知识点词表去重去空行）、修改、列表计数、删除", async ({ playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  const name = uid("Bio");
+  const r = await admin.post("/api/admin/bank/banks", { headers: H, data: { name, subject: "AP Biology", tags: ["1.1 Water", "", "  1.1 water ", "4.3 Signal"] } });
+  expect(r.status()).toBe(201);
+  const b = (await r.json()).bank;
+  expect(b.tags).toEqual(["1.1 Water", "4.3 Signal"]);
+  expect(b.counts.total).toBe(0);
+  for (const bad of [{ name: "  ", tags: [] }, { name: "x".repeat(61), tags: [] }, { name: uid("t"), tags: "no" }, { name: uid("t"), tags: [5] }, { name: uid("t"), tags: ["x".repeat(81)] }, { name: uid("t"), tags: Array.from({ length: 301 }, (_, i) => "t" + i) }]) {
+    expect((await admin.post("/api/admin/bank/banks", { headers: H, data: bad })).status(), JSON.stringify(bad).slice(0, 30)).toBe(422);
+  }
+  expect((await admin.post("/api/admin/bank/banks", { headers: H, data: { name: name.toUpperCase(), tags: [] } })).status()).toBe(409);
+  // 修改
+  expect((await admin.patch(`/api/admin/bank/banks/${b.id}`, { headers: H, data: { subject: "AP Bio", tags: ["a", "b"] } })).status()).toBe(200);
+  expect((await admin.patch(`/api/admin/bank/banks/${b.id}`, { headers: H, data: { id: 5 } })).status()).toBe(400);
+  const other = await makeBank(admin);
+  expect((await admin.patch(`/api/admin/bank/banks/${b.id}`, { headers: H, data: { name: other.name.toLowerCase() } })).status()).toBe(409);
+  const list = (await (await admin.get("/api/admin/bank/banks")).json());
+  expect(list.banks.find((x) => x.id === b.id).tags).toEqual(["a", "b"]);
+  expect(list.defaultTags["AP Biology"].length).toBeGreaterThan(50);
+  expect(list.defaultTags["AP Biology"]).toContain("4.3 Signal Transduction");
+  // 删除：没有答题记录可以删；有记录不能删
+  const q = seedQuestion(b.id);
+  expect((await admin.delete(`/api/admin/bank/banks/${b.id}`, { headers: H })).status()).toBe(200);
+  expect(db.prepare("SELECT 1 FROM bq_questions WHERE id = ?").get(q.id)).toBeUndefined();
+  expect(db.prepare("SELECT 1 FROM files WHERE id = ?").get(q.fileId)).toBeUndefined(); // 文件也一并清掉
+  expect((await admin.get(`/api/admin/bank/banks/${b.id}`)).status()).toBe(404);
+  const b2 = await makeBank(admin);
+  const q2 = seedQuestion(b2.id);
+  const stu = await makeUser("student", "bkst", "AP Biology");
+  db.prepare("INSERT INTO bq_attempts (question_id, bank_id, student_id, student_name, source, score, max_score, seconds, answered_at) VALUES (?, ?, ?, ?, 'test', 3, 5, 60, ?)").run(q2.id, b2.id, stu.id, stu.username, new Date().toISOString());
+  const d = await admin.delete(`/api/admin/bank/banks/${b2.id}`, { headers: H });
+  expect([d.status(), (await d.json()).error]).toEqual([409, "HAS_ATTEMPTS"]);
+  const dq = await admin.delete(`/api/admin/bank/questions/${q2.id}`, { headers: H });
+  expect([dq.status(), (await dq.json()).error]).toEqual([409, "HAS_ATTEMPTS"]); // 有答题记录的题也不能删
+});
+
+/* ---------- 导入的输入检查 ---------- */
+test("导入：不是 zip / 没有 PDF / 空文件被拒绝；同一题库有导入在处理时不能再导入", async ({ playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  const b = await makeBank(admin);
+  const post = (data, type) => admin.post(`/api/admin/bank/banks/${b.id}/import`, { headers: { ...H, "Content-Type": type || "application/zip", "X-File-Name": encodeURIComponent("t.zip") }, data });
+  let r = await post(Buffer.from("hello, not a zip"));
+  expect([r.status(), (await r.json()).error]).toEqual([422, "NOT_ZIP"]);
+  r = await post(Buffer.alloc(0));
+  expect(r.status()).toBe(422);
+  r = await post(makeZip([{ name: "notes.txt", data: "hi" }, { name: "dir/", data: "" }]));
+  expect([r.status(), (await r.json()).error]).toEqual([422, "NO_PDF"]);
+  expect((await admin.post("/api/admin/bank/banks/99999999/import", { headers: { ...H, "Content-Type": "application/zip" }, data: makeZip([{ name: "a.pdf", data: fakePdf("x") }]) })).status()).toBe(404);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM bq_jobs WHERE bank_id = ?").get(b.id).n).toBe(0);
+  const tmp = fs.readdirSync(require("../server/config").uploadDir).filter((f) => f.startsWith("upload-"));
+  expect(tmp.length).toBe(0); // 被拒绝的上传不留临时文件
+  // 有一个处理中的任务时不能再导入
+  // （任务“分析中”并且还有一道“分析中”的题，后台队列不会去动它，测试才稳定）
+  const jobId = Number(db.prepare("INSERT INTO bq_jobs (bank_id, status, created_at) VALUES (?, 'analyzing', ?)").run(b.id, new Date().toISOString()).lastInsertRowid);
+  const sq = seedQuestion(b.id, { status: "analyzing" });
+  db.prepare("UPDATE bq_questions SET job_id = ? WHERE id = ?").run(jobId, sq.id);
+  r = await post(makeZip([{ name: "a.pdf", data: fakePdf("x") }]));
+  expect([r.status(), (await r.json()).error]).toEqual([409, "JOB_RUNNING"]);
+  const jv = await (await admin.get(`/api/admin/bank/banks/${b.id}/job`)).json();
+  expect([jv.job.status, jv.job.counts.analyzing]).toEqual(["analyzing", 1]);
+  db.prepare("UPDATE bq_questions SET status = 'done' WHERE id = ?").run(sq.id);
+});
+
+/* ---------- 题目 ---------- */
+test("题目：列表筛选（年度、类型、知识点、需要检查）、修改（校验、标记重新计算）、停用、删除、查看 PDF 的权限", async ({ playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  const b = await makeBank(admin);
+  const a = seedQuestion(b.id, { year: 2019, number: "1", qtype: "frq", tags: ["4.3 Signal Transduction"], rubric: true });
+  const m = seedQuestion(b.id, { year: 2020, number: "7", qtype: "mcq", tags: [] });
+  const e = seedQuestion(b.id, { year: 2020, number: "2", qtype: "frq", status: "error" });
+  const list = async (qs) => (await (await admin.get(`/api/admin/bank/banks/${b.id}/questions${qs || ""}`)).json());
+  let d = await list();
+  expect(d.total).toBe(3);
+  expect(d.years).toEqual([2020, 2019]);
+  expect((await list("?year=2020")).questions.map((x) => x.id).sort()).toEqual([m.id, e.id].sort());
+  expect((await list("?type=mcq")).questions.map((x) => x.id)).toEqual([m.id]);
+  expect((await list("?tag=4.3%20signal%20transduction")).questions.map((x) => x.id)).toEqual([a.id]);
+  expect((await list("?status=error")).questions.map((x) => x.id)).toEqual([e.id]);
+  expect((await list(`?q=%23${m.id}`)).questions.map((x) => x.id)).toEqual([m.id]);
+  expect((await admin.get(`/api/admin/bank/banks/${b.id}/questions?type=zzz`)).status()).toBe(422);
+  // 修改：选择题补答案 → 来源变成“管理员”，缺答案标记消失
+  const patch = (id, data) => admin.patch(`/api/admin/bank/questions/${id}`, { headers: H, data });
+  let r = await patch(m.id, { answerKey: "c", tags: ["6.4 Translation", "6.4 translation"], number: " 8 " });
+  expect(r.status(), await r.text()).toBe(200);
+  let q = (await r.json()).question;
+  expect([q.answerKey, q.answerSource, q.tags, q.number]).toEqual(["C", "admin", ["6.4 Translation"], "8"]);
+  expect(q.flags).not.toContain("no_answer");
+  expect(q.flags).not.toContain("no_tags");
+  // 校验
+  for (const bad of [{ year: 1800 }, { year: "2019" }, { type: "essay" }, { answerKey: "F" }, { answerKey: 5 }, { maxScore: 0 }, { maxScore: 101 }, { tags: ["Not in vocabulary"] }, { tags: "x" }, { enabled: "yes" }, { number: "x".repeat(21) }]) {
+    expect((await patch(m.id, bad)).status(), JSON.stringify(bad)).toBe(422);
+  }
+  expect((await patch(m.id, {})).status()).toBe(400);
+  expect((await patch(m.id, { sourceName: "x" })).status()).toBe(400);
+  expect((await patch(99999999, { year: 2000 })).status()).toBe(404);
+  // FRQ：满分、停用
+  r = await patch(a.id, { maxScore: 8, enabled: false, year: null });
+  q = (await r.json()).question;
+  expect([q.maxScore, q.enabled, q.year]).toEqual([8, false, null]);
+  expect(q.flags).toContain("no_year");
+  // 查看 PDF：只能看题库用到的文件；管理员以外不行
+  const fileIsPdf = db.prepare("SELECT stored_name FROM files WHERE id = ?").get(a.fileId);
+  fs.writeFileSync(require("../server/files").pathFor(fileIsPdf.stored_name), fakePdf("view me"));
+  r = await admin.get(`/api/admin/bank/files/${a.fileId}`);
+  expect([r.status(), r.headers()["content-type"]]).toEqual([200, "application/pdf"]);
+  const stranger = Number(db.prepare("INSERT INTO files (stored_name, original_name, size, uploaded_by, created_at) VALUES (?, 'x.pdf', 1, NULL, ?)").run(require("crypto").randomBytes(16).toString("hex") + ".pdf", new Date().toISOString()).lastInsertRowid);
+  expect((await admin.get(`/api/admin/bank/files/${stranger}`)).status()).toBe(404);
+  const stu = await makeUser("student", "bkfs", "AP Biology");
+  expect((await (await loginCtx(playwright, baseURL, stu.username)).get(`/api/admin/bank/files/${a.fileId}`)).status()).toBe(403);
+  // 重新分析：只有“已完成/失败”的题可以；分析中的不行
+  expect((await admin.post(`/api/admin/bank/questions/${m.id}/reanalyze`, { headers: H })).status()).toBe(200 );
+  db.prepare("UPDATE bq_questions SET status = 'analyzing' WHERE id = ?").run(e.id);
+  expect((await admin.post(`/api/admin/bank/questions/${e.id}/reanalyze`, { headers: H })).status()).toBe(409);
+  db.prepare("UPDATE bq_questions SET status = 'error' WHERE id = ?").run(e.id);
+  // 删除
+  expect((await admin.delete(`/api/admin/bank/questions/${e.id}`, { headers: H })).status()).toBe(200);
+  expect(db.prepare("SELECT 1 FROM files WHERE id = ?").get(e.fileId)).toBeUndefined();
+});
+
+/* ---------- 使用记录 ---------- */
+test("使用记录：列表、按学生/题目/日期筛选、导出 CSV（BOM、中文表头、防公式注入、按管理员时区）", async ({ playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  const b = await makeBank(admin, { name: uid("log") });
+  const q1 = seedQuestion(b.id, { year: 2019, number: "3", qtype: "frq" });
+  const q2 = seedQuestion(b.id, { year: 2021, number: "12", qtype: "mcq" });
+  const s1 = await makeUser("student", "lgone", "AP Biology"), s2 = await makeUser("student", "lgtwo", "AP Biology");
+  const ins = db.prepare("INSERT INTO bq_attempts (question_id, bank_id, student_id, student_name, source, score, max_score, seconds, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  ins.run(q1.id, b.id, s1.id, s1.username, "test", 5, 8, 125, "2033-05-10T20:00:00.000Z");
+  ins.run(q2.id, b.id, s1.id, s1.username, "practice", 1, 1, 30, "2033-05-11T20:00:00.000Z");
+  ins.run(q2.id, b.id, s2.id, "=cmd|' /C calc'!A0", "test", null, null, 0, "2033-05-12T20:00:00.000Z"); // 账号名以 = 开头：导出时要防公式注入
+  const get = async (qs) => (await (await admin.get(`/api/admin/bank/log?bank=${b.id}${qs || ""}`)).json());
+  let d = await get();
+  expect(d.total).toBe(3);
+  expect(d.log[0].answeredAt).toBe("2033-05-12T20:00:00.000Z"); // 新的在前
+  expect(d.log.find((x) => x.questionId === q1.id)).toMatchObject({ bank: b.name, year: 2019, number: "3", type: "frq", student: s1.username, source: "test", score: 5, maxScore: 8, seconds: 125 });
+  expect((await get(`&student=${s1.username.toUpperCase()}`)).total).toBe(2);
+  expect((await get(`&question=${q1.id}`)).total).toBe(1);
+  expect((await get(`&question=%23${q2.id}`)).total).toBe(2);
+  expect((await get("&from=2033-05-11&to=2033-05-11")).total).toBe(1);
+  expect((await admin.get(`/api/admin/bank/log?from=2033-13-01`)).status()).toBe(422);
+  expect((await admin.get(`/api/admin/bank/log?from=2033-05-12&to=2033-05-01`)).status()).toBe(422);
+  expect(d.students).toEqual(expect.arrayContaining([s1.username, "=cmd|' /C calc'!A0"]));
+  // 导出
+  const r = await admin.get(`/api/admin/bank/log/export?bank=${b.id}`);
+  expect(r.status()).toBe(200);
+  expect(r.headers()["content-type"]).toContain("text/csv");
+  expect(r.headers()["content-disposition"]).toContain("focusgo-bank-log-all-all.csv");
+  const text = await r.text();
+  expect(text.charCodeAt(0)).toBe(0xfeff);
+  const lines = text.slice(1).trim().split("\r\n");
+  expect(lines[0]).toBe("记录编号,答题时间,题库,题目ID,真题年度,题号,类型,学生账号,来源,得分,满分,用时（秒）");
+  expect(lines.length).toBe(4);
+  expect(lines[1]).toContain(`${b.name},${q1.id},2019,3,FRQ,${s1.username},测试,5,8,125`);
+  expect(lines[2]).toContain("每日练习");
+  expect(lines[3]).toContain("'=cmd|");   // 前面补了单引号
+  const only = await (await admin.get(`/api/admin/bank/log/export?bank=${b.id}&from=2033-05-10&to=2033-05-10`)).text();
+  expect(only.trim().split("\r\n").length).toBe(2);
+  expect(db.prepare("SELECT 1 FROM audit_log WHERE action = 'export_bank_log'").get()).toBeTruthy();
+});
+
+/* ---------- 页面 ---------- */
+async function loginPage(page, username) {
+  await page.context().clearCookies();
+  const res = await page.request.post("/api/login", { headers: H, data: { username, password: PASSWORD } });
+  expect(res.status()).toBe(200);
+}
+const noHScroll = async (page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+test("页面：新建题库（填入默认词表）、题目列表与筛选、编辑题目、使用记录；无障碍、平板和手机不出横向滚动", async ({ page, playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  const name = uid("ui-bank");
+  await loginPage(page, "e2e_admin");
+  await page.goto("/admin/bank");
+  await expect(page.locator("#logout-btn")).toBeVisible();
+  await expect(page.locator(".nav-link[aria-current=page]")).toHaveText("题库");
+  // 新建题库：默认词表
+  await page.click("#new-bank-btn");
+  await page.fill("#b-name", "");
+  await page.click("#b-save");
+  await expect(page.locator("#b-msg")).toContainText("名称");
+  await page.fill("#b-name", name);
+  await page.click("#b-default");
+  await expect(page.locator("#b-subject")).toHaveValue("AP Biology");
+  expect((await page.locator("#b-tags").inputValue()).split("\n").length).toBeGreaterThan(50);
+  await page.click("#b-save");
+  await expect(page.locator("#bank-dialog")).toBeHidden();
+  await expect(page.locator("#bank-select option:checked")).toContainText(name);
+  await expect(page.locator("#bank-summary")).toContainText("共 0 道题");
+  await expect(page.locator("#q-summary")).toContainText("没有符合条件的题目");
+  const bankId = Number(await page.locator("#bank-select").inputValue());
+  // 灌几道题（直接写数据库，模拟导入结果），刷新
+  const vocab = (await (await admin.get(`/api/admin/bank/banks/${bankId}`)).json()).bank.tags;
+  const q1 = seedQuestion(bankId, { year: 2019, number: "1", qtype: "frq", tags: [vocab[28]], rubric: true });
+  const q2 = seedQuestion(bankId, { year: 2020, number: "9", qtype: "mcq", tags: [] });
+  db.prepare("UPDATE bq_questions SET flags = ? WHERE id = ?").run(JSON.stringify(["no_tags", "no_answer"]), q2.id);
+  await page.reload();
+  await expect(page.locator("#q-list .q-card")).toHaveCount(2);
+  const c1 = page.locator(`.q-card[data-id="${q1.id}"]`), c2 = page.locator(`.q-card[data-id="${q2.id}"]`);
+  await expect(c1).toContainText("2019 · 第 1 题 · FRQ");
+  await expect(c1.locator(".tag")).toHaveText(vocab[28]);
+  await expect(c1.getByRole("link", { name: "看评分标准" })).toHaveAttribute("href", `/api/admin/bank/files/${q1.rubricId}`);
+  await expect(c2).toContainText("答案未知");
+  await expect(c2.locator(".chip.warn")).toHaveText(["没有知识点", "缺答案"]);
+  // 筛选
+  await page.selectOption("#f-status", "check");
+  await expect(page.locator("#q-list .q-card")).toHaveCount(1);
+  await page.selectOption("#f-status", "");
+  await page.selectOption("#f-type", "frq");
+  await expect(page.locator("#q-list .q-card")).toHaveCount(1);
+  await page.selectOption("#f-type", "");
+  await expect(page.locator("#q-list .q-card")).toHaveCount(2);
+  await page.selectOption("#f-year", "2020");
+  await expect(page.locator("#q-list .q-card")).toHaveCount(1);
+  await page.selectOption("#f-year", "");
+  // 编辑选择题：补答案和知识点
+  await c2.getByRole("button", { name: "编辑 #" + q2.id }).click();
+  await expect(page.locator("#q-dialog")).toBeVisible();
+  await expect(page.locator("#e-answer-box")).toBeVisible();
+  await expect(page.locator("#e-max-box")).toBeHidden();
+  await page.selectOption("#e-answer", "D");
+  await page.fill("#e-tag-filter", "Translation");
+  await expect(page.locator("#e-tags .tag-opt:visible")).toHaveCount(1);
+  await page.locator("#e-tags .tag-opt:visible input").check();
+  await page.fill("#e-year", "20x");
+  await page.click("#e-save");
+  await expect(page.locator("#e-msg")).toContainText("4 位数字");
+  await page.fill("#e-year", "2020");
+  await page.click("#e-save");
+  await expect(page.locator("#q-dialog")).toBeHidden();
+  await expect(c2).toContainText("答案 D");
+  await expect(c2.locator(".tag")).toHaveText(/Translation/);
+  await expect(c2.locator(".chip.warn")).toHaveCount(0);
+  // 切成 FRQ：只显示满分
+  await c2.getByRole("button", { name: "编辑 #" + q2.id }).click();
+  await page.selectOption("#e-type", "frq");
+  await expect(page.locator("#e-answer-box")).toBeHidden();
+  await expect(page.locator("#e-max-box")).toBeVisible();
+  await page.click("#e-cancel");
+  // 删除（确认框）
+  await c1.getByRole("button", { name: "删除 #" + q1.id }).click();
+  await expect(page.locator("#confirm-dialog")).toBeVisible();
+  await page.click("#confirm-ok");
+  await expect(page.locator("#q-list .q-card")).toHaveCount(1);
+  // 使用记录
+  const stu = await makeUser("student", "uilog", "AP Biology");
+  db.prepare("INSERT INTO bq_attempts (question_id, bank_id, student_id, student_name, source, score, max_score, seconds, answered_at) VALUES (?, ?, ?, ?, 'test', 4, 5, 95, ?)").run(q2.id, bankId, stu.id, stu.username, new Date().toISOString());
+  await page.click('.tab[data-tab="log"]');
+  await expect(page.locator("#l-body tr")).toHaveCount(1);
+  await expect(page.locator("#l-body tr")).toContainText(stu.username);
+  await expect(page.locator("#l-body tr")).toContainText("4 / 5");
+  await expect(page.locator("#l-body tr")).toContainText("1 分 35 秒");
+  await expect(page.locator("#l-export")).toBeVisible();
+  // 导入页
+  await page.click('.tab[data-tab="import"]');
+  await expect(page.locator("#zip-btn")).toBeDisabled();
+  await page.setInputFiles("#zip-file", { name: "q.zip", mimeType: "application/zip", buffer: makeZip([{ name: "a.pdf", data: "x" }]) });
+  await expect(page.locator("#zip-btn")).toBeEnabled();
+  // 无障碍 + 窄屏
+  fs.mkdirSync(shotDir, { recursive: true });
+  for (const tab of ["questions", "import", "log"]) {
+    await page.click(`.tab[data-tab="${tab}"]`);
+    const res = await new AxeBuilder({ page }).analyze();
+    expect(res.violations.filter((v) => ["serious", "critical"].includes(v.impact)), tab).toEqual([]);
+    for (const [w, h, n] of [[1180, 820, "desktop"], [820, 1180, "pad"], [390, 844, "phone"]]) {
+      await page.setViewportSize({ width: w, height: h });
+      await noHScroll(page);
+      await page.screenshot({ path: path.join(shotDir, `${tab}-${n}.png`), fullPage: true });
+    }
+    await page.setViewportSize({ width: 1180, height: 820 });
+  }
+});
