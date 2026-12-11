@@ -106,8 +106,12 @@ test("题库：新建（名称必填、不区分大小写不能重名、知识�
   expect((await admin.patch(`/api/admin/bank/banks/${b.id}`, { headers: H, data: { name: other.name.toLowerCase() } })).status()).toBe(409);
   const list = (await (await admin.get("/api/admin/bank/banks")).json());
   expect(list.banks.find((x) => x.id === b.id).tags).toEqual(["a", "b"]);
-  expect(list.defaultTags["AP Biology"].length).toBeGreaterThan(50);
-  expect(list.defaultTags["AP Biology"]).toContain("4.3 Signal Transduction");
+  const ap = list.defaultTags["AP Biology"];
+  expect(ap.length).toBeGreaterThan(150);
+  expect(ap.length).toBeLessThanOrEqual(300);
+  expect(ap.some((t) => t.startsWith("4.3.2 Phosphorylation cascades"))).toBe(true);
+  expect(new Set(ap.map((t) => t.toLowerCase())).size).toBe(ap.length);
+  expect(ap.every((t) => Array.from(t).length <= 80)).toBe(true);
   // 删除：没有答题记录可以删；有记录不能删
   const q = seedQuestion(b.id);
   expect((await admin.delete(`/api/admin/bank/banks/${b.id}`, { headers: H })).status()).toBe(200);
@@ -271,7 +275,7 @@ test("页面：新建题库（填入默认词表）、题目列表与筛选、�
   await page.fill("#b-name", name);
   await page.click("#b-default");
   await expect(page.locator("#b-subject")).toHaveValue("AP Biology");
-  expect((await page.locator("#b-tags").inputValue()).split("\n").length).toBeGreaterThan(50);
+  expect((await page.locator("#b-tags").inputValue()).split("\n").length).toBeGreaterThan(150);
   await page.click("#b-save");
   await expect(page.locator("#bank-dialog")).toBeHidden();
   await expect(page.locator("#bank-select option:checked")).toContainText(name);
@@ -358,4 +362,16 @@ test("页面：新建题库（填入默认词表）、题目列表与筛选、�
     }
     await page.setViewportSize({ width: 1180, height: 820 });
   }
+});
+
+test("知识点匹配：按编号对到词表（三级编号精确匹配，不会把 4.3 误配成 4.3.2），对不上的丢弃，最多 4 个", async () => {
+  const { matchTags } = require("../server/bank");
+  const { AP_BIO_TAGS } = require("../server/bank-taxonomy");
+  const v = AP_BIO_TAGS;
+  expect(matchTags(["6.4.2", "6.4.2 translation: ribosome, trna, initiation to termination 翻译"], v)).toEqual([v.find((t) => t.startsWith("6.4.2 "))]);
+  expect(matchTags(["4.3"], v)).toEqual([]);                       // 词表里没有“4.3”这一级，不乱配
+  expect(matchTags(["99.9.9", "Invented topic", ""], v)).toEqual([]);
+  expect(matchTags(["1.1.1", "1.1.2", "1.1.3", "1.2.1", "1.2.2"], v).length).toBe(4);
+  const flat = ["4.3 Signal Transduction", "6.4 Translation"];
+  expect(matchTags(["4.3", "6.4 translation"], flat)).toEqual(flat); // 旧的两级词表仍然可用
 });

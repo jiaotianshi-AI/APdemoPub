@@ -17,17 +17,7 @@ const MAX_TAGS_PER_QUESTION = 4;
 const RETRY_MS = Number(process.env.BANK_RETRY_MS || 3000);
 const RETRYABLE = new Set(['AI_RATE_LIMITED', 'AI_UNAVAILABLE', 'AI_TIMEOUT', 'AI_UNREACHABLE']);
 
-/* ---------- AP Biology 默认知识点词表（College Board 课程大纲 Unit 1–8 的主题） ---------- */
-const AP_BIO_TAGS = [
-  '1.1 Structure of Water and Hydrogen Bonding', '1.2 Elements of Life', '1.3 Introduction to Biological Macromolecules', '1.4 Properties of Biological Macromolecules', '1.5 Structure and Function of Biological Macromolecules', '1.6 Nucleic Acids',
-  '2.1 Cell Structure: Subcellular Components', '2.2 Cell Structure and Function', '2.3 Cell Size', '2.4 Plasma Membranes', '2.5 Membrane Permeability', '2.6 Membrane Transport', '2.7 Facilitated Diffusion', '2.8 Tonicity and Osmoregulation', '2.9 Mechanisms of Transport', '2.10 Cell Compartmentalization', '2.11 Origins of Cell Compartmentalization',
-  '3.1 Enzyme Structure', '3.2 Enzyme Catalysis', '3.3 Environmental Impacts on Enzyme Function', '3.4 Cellular Energy', '3.5 Photosynthesis', '3.6 Cellular Respiration', '3.7 Fitness',
-  '4.1 Cell Communication', '4.2 Introduction to Signal Transduction', '4.3 Signal Transduction', '4.4 Changes in Signal Transduction Pathways', '4.5 Feedback', '4.6 Cell Cycle', '4.7 Regulation of the Cell Cycle',
-  '5.1 Meiosis', '5.2 Meiosis and Genetic Diversity', '5.3 Mendelian Genetics', '5.4 Non-Mendelian Genetics', '5.5 Environmental Effects on Phenotype', '5.6 Chromosomal Inheritance',
-  '6.1 DNA and RNA Structure', '6.2 DNA Replication', '6.3 Transcription and RNA Processing', '6.4 Translation', '6.5 Regulation of Gene Expression', '6.6 Gene Expression and Cell Specialization', '6.7 Mutations', '6.8 Biotechnology',
-  '7.1 Introduction to Natural Selection', '7.2 Natural Selection', '7.3 Artificial Selection', '7.4 Population Genetics', '7.5 Hardy-Weinberg Equilibrium', '7.6 Evidence of Evolution', '7.7 Common Ancestry', '7.8 Continuing Evolution', '7.9 Phylogeny', '7.10 Speciation', '7.11 Extinction', '7.12 Variations in Populations', '7.13 Origins of Life on Earth',
-  '8.1 Responses to the Environment', '8.2 Energy Flow Through Ecosystems', '8.3 Population Ecology', '8.4 Effect of Density of Populations', '8.5 Community Ecology', '8.6 Biodiversity', '8.7 Disruptions to Ecosystems'
-];
+const { AP_BIO_TAGS } = require('./bank-taxonomy'); // AP Biology 默认知识点词表（细粒度）
 
 /* ---------- 小工具 ---------- */
 const parseArr = (s) => { try { const v = JSON.parse(s); return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []; } catch (e) { return []; } };
@@ -48,15 +38,18 @@ function cleanTagList(list) {
   return { tags: out };
 }
 
-// 把 AI / 管理员给的知识点对到词表里的写法；对不上的丢掉。允许只写开头的编号（如 "4.3"）
+// 词条开头的编号（如 "4.3" 或 "4.3.2"）
+const codeOf = (s) => { const m = /^\s*(\d+(?:\.\d+){0,2})(?=\s|$)/.exec(String(s)); return m ? m[1] : null; };
+
+// 把 AI / 管理员给的知识点对到词表里的写法；对不上的丢掉。允许只写开头的编号（如 "4.3.2"）
 function matchTags(given, vocab) {
   const byKey = new Map(vocab.map((t) => [keyOf(t), t]));
   const out = [];
   for (const g of given) {
     let hit = byKey.get(keyOf(g));
     if (!hit) {
-      const code = /^\s*(\d+(?:\.\d+)?)\b/.exec(String(g));
-      if (code) hit = vocab.find((t) => t.startsWith(code[1] + ' ') || t === code[1]);
+      const code = codeOf(g);
+      if (code) hit = vocab.find((t) => codeOf(t) === code);
     }
     if (hit && !out.includes(hit)) out.push(hit);
     if (out.length >= MAX_TAGS_PER_QUESTION) break;
