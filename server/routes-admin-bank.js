@@ -133,7 +133,7 @@ async function importZip(req, res, ctx, bankId) {
   name = files.cleanName(name || 'questions.zip').replace(/\.pdf$/i, '');
   try {
     const entries = zip.listEntries(tmp);
-    if (!entries.some((e) => !e.isDir && /\.pdf$/i.test(e.name))) throw new zip.ZipError('NO_PDF', '压缩包里没有找到 PDF 文件。');
+    if (!entries.some((e) => !e.isDir && /\.(pdf|zip)$/i.test(e.name))) throw new zip.ZipError('NO_PDF', '压缩包里没有找到 PDF 文件。');
   } catch (e) {
     fs.unlink(tmp, () => {});
     throw httpError(422, (e && e.code) || 'BAD_ZIP', e instanceof zip.ZipError ? e.message : '压缩包无法读取。');

@@ -84,35 +84,65 @@ function failJob(job, message) {
   fs.unlink(zipPathFor(job.id), () => {});
 }
 
+const MAX_ZIP_DEPTH = 6;                       // zip 里套 zip，最多展开几层
+const MAX_NESTED_ZIP_BYTES = 200 * 1024 * 1024;  // 里面那层 zip 解压后最大 200MB（在内存里处理）
+const MAX_TOTAL_BYTES = 3 * 1024 * 1024 * 1024;  // 所有层加起来解压出来的总量上限（防“压缩炸弹”）
+const MAX_ENTRIES_TOTAL = 20000;
+
+const isJunk = (name) => name.startsWith('__MACOSX/') || name.includes('/__MACOSX/') || name.split('/').pop().startsWith('.');
+const joinName = (prefix, name) => (prefix ? prefix + '/' : '') + name;
+const stripZip = (n) => n.replace(/\.zip$/i, '');
+
+// 逐层展开：PDF 直接保存；遇到 .zip 就读出来写成临时文件再往里走，直到最后一层
+async function walkZip(file, prefix, depth, st) {
+  const entries = zip.listEntries(file);
+  st.entries += entries.length;
+  if (st.entries > MAX_ENTRIES_TOTAL) throw new zip.ZipError('TOO_MANY', `压缩包（含里面的压缩包）里的文件太多（超过 ${MAX_ENTRIES_TOTAL} 个）。`);
+  const wanted = entries.filter((e) => !e.isDir && /\.(pdf|zip)$/i.test(e.name) && !isJunk(e.name)).sort((a, b) => naturalSort(a.name, b.name));
+  for (const e of wanted) {
+    const isZip = /\.zip$/i.test(e.name);
+    const full = joinName(prefix, isZip ? stripZip(e.name) : e.name);
+    try {
+      st.bytes += e.size;
+      if (st.bytes > MAX_TOTAL_BYTES) throw new zip.ZipError('TOO_BIG', '压缩包解压后的总大小超过上限（3GB）。');
+      if (isZip) {
+        if (depth >= MAX_ZIP_DEPTH) { st.skipped++; continue; }
+        const buf = zip.readEntry(file, e, { maxBytes: MAX_NESTED_ZIP_BYTES });
+        const tmp = path.join(config.uploadDir, 'upload-' + require('crypto').randomBytes(8).toString('hex') + '.tmp');
+        fs.writeFileSync(tmp, buf, { mode: 0o600 });
+        try { await walkZip(tmp, full, depth + 1, st); } finally { fs.unlink(tmp, () => {}); }
+        st.zips++;
+      } else {
+        const buf = zip.readEntry(file, e, { maxBytes: config.maxUploadBytes });
+        const fid = files.saveBuffer(buf, e.name.split('/').pop(), null);
+        db.prepare('INSERT INTO bq_job_files (job_id, name, file_id) VALUES (?, ?, ?)').run(st.jobId, full.slice(0, 300), fid);
+        st.n++;
+        if (st.n > 2000) throw new zip.ZipError('TOO_MANY', 'PDF 太多（超过 2000 个），请分成几个小包再传。');
+      }
+    } catch (err) {
+      if (err instanceof zip.ZipError && ['TOO_MANY', 'TOO_BIG'].includes(err.code)) throw err;
+      st.skipped++;
+    }
+    if ((st.n + st.skipped) % 20 === 0) await new Promise((r) => setImmediate(r));
+  }
+}
+
 async function extractJob(job) {
   db.prepare("UPDATE bq_jobs SET status = 'extracting' WHERE id = ?").run(job.id);
   const file = zipPathFor(job.id);
   // 上次中断后重新开始：先清掉这次已经取出的文件，免得重复
   const old = db.prepare('SELECT file_id FROM bq_job_files WHERE job_id = ?').all(job.id).map((r) => r.file_id);
   if (old.length) { db.prepare('DELETE FROM bq_job_files WHERE job_id = ?').run(job.id); files.deleteIfUnreferenced(old); }
-  let entries;
-  try { entries = zip.listEntries(file); } catch (e) { return failJob(job, e instanceof zip.ZipError ? e.message : '压缩包无法读取。'); }
-  const wanted = entries.filter((e) => {
-    if (e.isDir || !/\.pdf$/i.test(e.name)) return false;
-    const base = e.name.split('/').pop();
-    return !e.name.startsWith('__MACOSX/') && !base.startsWith('.');
-  }).sort((a, b) => naturalSort(a.name, b.name));
-  if (!wanted.length) return failJob(job, '压缩包里没有找到 PDF 文件。');
-  if (wanted.length > 2000) return failJob(job, `压缩包里的 PDF 太多（${wanted.length} 个，上限 2000），请分成几个小包再传。`);
-  let skipped = 0, n = 0;
-  const ins = db.prepare('INSERT INTO bq_job_files (job_id, name, file_id) VALUES (?, ?, ?)');
-  for (const e of wanted) {
-    try {
-      const buf = zip.readEntry(file, e, { maxBytes: config.maxUploadBytes });
-      const fid = files.saveBuffer(buf, e.name.split('/').pop(), null);
-      ins.run(job.id, e.name.slice(0, 300), fid);
-      n++;
-    } catch (err) { skipped++; }
-    if (n % 20 === 0) await new Promise((r) => setImmediate(r));
+  const st = { jobId: job.id, n: 0, skipped: 0, zips: 0, entries: 0, bytes: 0 };
+  try { await walkZip(file, '', 0, st); } catch (e) {
+    return failJob(job, e instanceof zip.ZipError ? e.message : '压缩包无法读取。');
   }
   fs.unlink(file, () => {});
-  if (!n) return failJob(job, '压缩包里的 PDF 都无法读取（可能损坏，或单个文件超过大小上限）。');
-  db.prepare("UPDATE bq_jobs SET status = 'organizing', total_files = ?, message = ? WHERE id = ?").run(n, skipped ? `有 ${skipped} 个文件无法读取，已跳过。` : '', job.id);
+  if (!st.n) return failJob(job, st.skipped ? '压缩包里的 PDF 都无法读取（可能损坏、有密码，或单个文件超过大小上限）。' : '压缩包里没有找到 PDF 文件（里面的压缩包也已展开检查）。');
+  const parts = [];
+  if (st.zips) parts.push(`已展开 ${st.zips} 个里层压缩包。`);
+  if (st.skipped) parts.push(`有 ${st.skipped} 个文件无法读取，已跳过。`);
+  db.prepare("UPDATE bq_jobs SET status = 'organizing', total_files = ?, message = ? WHERE id = ?").run(st.n, parts.join(''), job.id);
 }
 
 const ORGANIZE_SCHEMA = {

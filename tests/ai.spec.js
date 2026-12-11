@@ -1785,3 +1785,37 @@ test("题库：添加单题（上传 PDF → AI 分析）和补充评分标准",
   expect((await up(`/api/admin/bank/banks/${b.id}/questions`, Buffer.from("not a pdf"), "x.pdf")).status()).toBe(422);
   await admin.dispose();
 });
+
+test("题库导入：zip 里套 zip（多层）→ 展开到最后一层才找到 PDF；坏的里层包被跳过并说明；里层没有 PDF 时任务失败", async ({ playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  const b = await bankWith(admin);
+  const part1 = makeZip([{ name: "2019_Q1.pdf", data: fakePdf("TAGS=4.3 MAX=8") }, { name: "2019_Q1_scoring.pdf", data: fakePdf("scoring guideline") }]);
+  const deeper = makeZip([{ name: "2019_MCQ_07.pdf", data: fakePdf("TAGS=3.2 ANSWER=C") }]);
+  const part2 = makeZip([{ name: "inner/deeper.zip", data: deeper }, { name: "readme.txt", data: "x" }]);
+  const outer = makeZip([
+    { name: "all/part1.zip", data: part1 },
+    { name: "all/part2.zip", data: part2 },
+    { name: "all/broken.zip", data: Buffer.from("this is not a zip at all") },
+    { name: "__MACOSX/all/._part1.zip", data: "junk" }
+  ]);
+  const r = await importZip(admin, b.id, outer);
+  expect(r.status(), await r.text()).toBe(202);
+  const job = await waitJob(admin, b.id);
+  expect(job.status, job.message).toBe("done");
+  expect(job.totalFiles).toBe(3);
+  expect(job.message).toContain("已展开 3 个里层压缩包");
+  expect(job.message).toContain("1 个文件无法读取");
+  const qs = await bankQs(admin, b.id);
+  expect(qs.map((q) => q.name || q.fileName || "").length).toBe(2);
+  const q1 = qs.find((q) => q.number === "1"), m7 = qs.find((q) => q.number === "7");
+  expect([q1.year, q1.type, q1.rubricFileId !== null]).toEqual([2019, "frq", true]);
+  expect([m7.type, m7.answerKey]).toEqual(["mcq", "C"]);
+  // 里层压缩包里没有 PDF → 任务失败并说明
+  const b2 = await bankWith(admin);
+  await importZip(admin, b2.id, makeZip([{ name: "a.zip", data: makeZip([{ name: "b.zip", data: makeZip([{ name: "x.txt", data: "no pdf" }]) }]) }]));
+  const j2 = await waitJob(admin, b2.id);
+  expect(j2.status).toBe("error");
+  expect(j2.message).toContain("没有找到 PDF");
+  await admin.dispose();
+});
