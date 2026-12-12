@@ -79,6 +79,7 @@
         <div class="field"><label for="f-status">状态</label><select id="f-status"><option value="">全部</option><option value="check">需要检查</option><option value="error">分析失败</option><option value="pending">等待分析</option></select></div>
         <div class="field grow"><label for="f-q">文件名 / 题号 / 编号</label><input id="f-q" type="search" autocomplete="off"></div>
       </form>
+      <div class="merge-bar"><button type="button" class="btn small" id="q-merge" disabled>合并选中的题为一题</button><span class="muted" id="q-sel-note">勾选题目卡片左上角的方框，可以把被拆开的同一道题合并成一个整体。</span></div>
       <p id="q-summary" class="status" role="status"></p>
       <ul class="q-cards" id="q-list"></ul>
       <div class="more-row"><button type="button" class="btn" id="q-more" hidden>加载更多</button></div>
@@ -131,6 +132,8 @@
         <div class="field"><label for="e-year">真题年度</label><input id="e-year" type="text" inputmode="numeric" maxlength="4" autocomplete="off"></div>
         <div class="field"><label for="e-number">题号</label><input id="e-number" type="text" maxlength="20" autocomplete="off"></div>
         <div class="field"><label for="e-type">类型</label><select id="e-type"><option value="mcq">选择题</option><option value="frq">FRQ</option></select></div>
+        <div class="field" id="e-parts-box"><label for="e-parts">小问数量（题组：共用题干的连续几个小问，作为一个整体）</label><input id="e-parts" type="text" inputmode="numeric" maxlength="2" autocomplete="off"></div>
+        <div class="field" id="e-answers-box" hidden><span class="lbl" id="e-answers-label">每个小问的正确答案</span><div id="e-answers" class="part-answers" role="group" aria-labelledby="e-answers-label"></div></div>
         <div class="field" id="e-answer-box"><label for="e-answer">正确答案（选择题）</label><select id="e-answer"><option value="">未知</option><option>A</option><option>B</option><option>C</option><option>D</option><option>E</option></select></div>
         <div class="field" id="e-max-box"><label for="e-max">满分（FRQ 原始分）</label><input id="e-max" type="text" inputmode="numeric" maxlength="3" autocomplete="off"></div>
       </div>

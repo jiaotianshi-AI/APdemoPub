@@ -1,7 +1,7 @@
 /* 后台：题库。所有文字都用 textContent 显示。 */
 (function () {
   "use strict";
-  var FLAGS = { no_tags: "没有知识点", no_year: "缺年度", no_number: "缺题号", no_answer: "缺答案", answer_by_ai: "答案是 AI 判断的", no_rubric: "没有评分标准" };
+  var FLAGS = { no_tags: "没有知识点", no_year: "缺年度", no_number: "缺题号", no_answer: "缺答案", answer_by_ai: "答案是 AI 判断的", no_rubric: "没有评分标准", group_check: "题组：请核对小问数量" };
   var STATUS = { pending: "等待分析", analyzing: "分析中", done: "", error: "分析失败" };
   var JOB = { queued: "排队中", extracting: "正在解压", organizing: "AI 正在整理文件（配对题目和评分标准）", analyzing: "AI 正在逐题分析", done: "已完成", error: "失败" };
   var PAGE = 50;
@@ -25,7 +25,7 @@
     }, function () { throw new Error("网络有问题，请稍后再试。"); });
   }
 
-  var state = { banks: [], defaults: {}, bank: null, questions: [], total: 0, tab: "questions", tz: "", logs: [], logTotal: 0, timer: null, editing: null, confirmFn: null };
+  var state = { banks: [], defaults: {}, bank: null, questions: [], total: 0, tab: "questions", tz: "", logs: [], logTotal: 0, timer: null, editing: null, confirmFn: null, sel: new Set(), answers: [] };
 
   function setMsg(id, text, ok) { var n = $(id); n.textContent = text || ""; n.className = "status" + (text && !ok ? " error" : ""); }
   function curBank() { return state.banks.filter(function (b) { return b.id === state.bank; })[0] || null; }
@@ -202,9 +202,13 @@
     var li = el("li", "q-card" + (q.enabled ? "" : " is-off"));
     li.setAttribute("data-id", String(q.id));
     var head = el("div", "q-head");
+    var pick = el("input", "q-pick"); pick.type = "checkbox"; pick.checked = state.sel.has(q.id); pick.setAttribute("aria-label", "选择 #" + q.id + " 用于合并");
+    pick.addEventListener("change", function () { if (pick.checked) state.sel.add(q.id); else state.sel.delete(q.id); syncMerge(); });
+    head.appendChild(pick);
     head.appendChild(el("span", "q-id", "#" + q.id));
     head.appendChild(el("span", "q-main", (q.year || "年度未知") + " · " + (q.number ? "第 " + q.number + " 题" : "题号未知") + " · " + typeName(q.type)));
-    if (q.type === "mcq") head.appendChild(el("span", "q-ans", q.answerKey ? "答案 " + q.answerKey : "答案未知"));
+    if (q.partCount > 1) head.appendChild(el("span", "chip group", "题组 · " + q.partCount + " 个小问"));
+    if (q.type === "mcq") head.appendChild(el("span", "q-ans", q.answers.some(function (a) { return a; }) ? "答案 " + q.answers.map(function (a) { return a || "?"; }).join(" ") : "答案未知"));
     if (q.type === "frq" && q.maxScore) head.appendChild(el("span", "q-ans", "满分 " + q.maxScore));
     if (!q.enabled) head.appendChild(el("span", "chip off", "已停用"));
     if (STATUS[q.status]) head.appendChild(el("span", "chip " + (q.status === "error" ? "bad" : "busy"), STATUS[q.status]));
@@ -219,7 +223,9 @@
     li.appendChild(el("p", "q-src", q.sourceName));
     var act = el("div", "q-actions");
     var a1 = el("a", "btn small", "看题目 PDF"); a1.href = "/api/admin/bank/files/" + q.questionFileId; a1.target = "_blank"; a1.rel = "noopener noreferrer"; act.appendChild(a1);
+    q.extraQuestionFileIds.forEach(function (fid, i) { var a3 = el("a", "btn small", "看题目 PDF " + (i + 2)); a3.href = "/api/admin/bank/files/" + fid; a3.target = "_blank"; a3.rel = "noopener noreferrer"; act.appendChild(a3); });
     if (q.rubricFileId) { var a2 = el("a", "btn small", q.type === "mcq" ? "看答案 PDF" : "看评分标准"); a2.href = "/api/admin/bank/files/" + q.rubricFileId; a2.target = "_blank"; a2.rel = "noopener noreferrer"; act.appendChild(a2); }
+    q.extraRubricFileIds.forEach(function (fid, i) { var a4 = el("a", "btn small", (q.type === "mcq" ? "看答案 PDF " : "看评分标准 ") + (i + (q.rubricFileId ? 2 : 1))); a4.href = "/api/admin/bank/files/" + fid; a4.target = "_blank"; a4.rel = "noopener noreferrer"; act.appendChild(a4); });
     var ed = el("button", "btn small", "编辑"); ed.type = "button"; ed.setAttribute("aria-label", "编辑 #" + q.id); ed.addEventListener("click", function () { openQuestion(q); }); act.appendChild(ed);
     if (q.status === "done" || q.status === "error") {
       var re = el("button", "btn small", "重新分析"); re.type = "button"; re.setAttribute("aria-label", "重新分析 #" + q.id);
@@ -232,10 +238,23 @@
     li.appendChild(act);
     return li;
   }
+  function syncMerge() {
+    var n = state.sel.size;
+    $("q-merge").disabled = n < 2;
+    $("q-merge").textContent = n >= 2 ? "合并选中的 " + n + " 道题为一题" : "合并选中的题为一题";
+  }
+  $("q-merge").addEventListener("click", function () {
+    var ids = state.questions.map(function (q) { return q.id; }).filter(function (id) { return state.sel.has(id); });
+    if (ids.length < 2) return;
+    askConfirm("把 " + ids.map(function (i) { return "#" + i; }).join("、") + " 合并成一道题？排在最前面的 #" + ids[0] + " 会保留，其余的会并进去（PDF、小问和答案按顺序接起来），不能撤销。", "合并", function () {
+      return api("POST", "/api/admin/bank/banks/" + state.bank + "/merge", { ids: ids }).then(function () { state.sel.clear(); syncMerge(); loadBanks(state.bank).then(function () { loadQuestions(true); }); });
+    });
+  });
   function drawQuestions() {
     var ul = $("q-list"); clear(ul);
     state.questions.forEach(function (q) { ul.appendChild(qcard(q)); });
     $("q-more").hidden = state.questions.length >= state.total;
+    syncMerge();
     setMsg("q-summary", !state.bank ? "" : state.total ? "共 " + state.total + " 道题，已显示 " + state.questions.length + " 道。" : "没有符合条件的题目。去“导入”标签页上传 zip 吧。", true);
   }
   $("q-more").addEventListener("click", function () { loadQuestions(false); });
@@ -252,7 +271,10 @@
     $("e-year").value = q.year || "";
     $("e-number").value = q.number;
     $("e-type").value = q.type;
-    $("e-answer").value = q.answerKey || "";
+    $("e-answer").value = q.partCount > 1 ? "" : (q.answerKey || "");
+    $("e-parts").value = String(q.partCount || 1);
+    state.answers = q.answers.slice();
+    drawAnswers();
     $("e-max").value = q.maxScore || "";
     $("e-enabled").checked = q.enabled;
     $("e-files").textContent = "来源文件：" + q.sourceName + (q.answerSource === "ai" ? "。答案是 AI 判断的，请对照 PDF 确认。" : "");
@@ -269,7 +291,25 @@
     setMsg("e-msg", "");
     $("q-dialog").showModal();
   }
-  function syncType() { var m = $("e-type").value === "mcq"; $("e-answer-box").hidden = !m; $("e-max-box").hidden = m; }
+  function curParts() { var v = $("e-parts").value.trim(); return /^\d{1,2}$/.test(v) && Number(v) >= 1 && Number(v) <= 30 ? Number(v) : 1; }
+  function drawAnswers() {
+    var n = curParts(), box = $("e-answers"); clear(box);
+    var cur = (state.answers || []).slice(0, n); while (cur.length < n) cur.push("");
+    state.answers = cur;
+    cur.forEach(function (a, i) {
+      var w = el("label", "part-ans"); w.appendChild(el("span", "", (i + 1) + "."));
+      var s = el("select"); s.setAttribute("aria-label", "第 " + (i + 1) + " 小问的答案");
+      ["", "A", "B", "C", "D", "E"].forEach(function (c) { var o = el("option", "", c || "?"); o.value = c; s.appendChild(o); });
+      s.value = a; s.addEventListener("change", function () { state.answers[i] = s.value; });
+      w.appendChild(s); box.appendChild(w);
+    });
+    syncType();
+  }
+  function syncType() {
+    var m = $("e-type").value === "mcq", g = curParts() > 1;
+    $("e-answer-box").hidden = !m || g; $("e-answers-box").hidden = !m || !g; $("e-max-box").hidden = m;
+  }
+  $("e-parts").addEventListener("input", drawAnswers);
   $("e-type").addEventListener("change", syncType);
   $("e-tag-filter").addEventListener("input", function () {
     var k = $("e-tag-filter").value.trim().toLowerCase();
@@ -285,7 +325,12 @@
     var tags = Array.prototype.filter.call($("e-tags").querySelectorAll("input"), function (c) { return c.checked; }).map(function (c) { return c.value; });
     var type = $("e-type").value;
     var body = { year: year ? Number(year) : null, number: $("e-number").value, type: type, tags: tags, enabled: $("e-enabled").checked };
-    if (type === "mcq") body.answerKey = $("e-answer").value; else body.maxScore = max ? Number(max) : null;
+    var rawParts = $("e-parts").value.trim();
+    if (rawParts && !/^\d{1,2}$/.test(rawParts)) return setMsg("e-msg", "小问数量请填 1–30 的整数。");
+    var parts = curParts();
+    if (parts !== q.partCount || parts > 1) body.partCount = parts;   // 保存时小问数量大于 1，视为管理员已核对
+    if (type === "mcq") { if (parts > 1) body.answers = state.answers.slice(0, parts); else body.answerKey = $("e-answer").value; }
+    else body.maxScore = max ? Number(max) : null;
     $("e-save").disabled = true;
     api("PATCH", "/api/admin/bank/questions/" + q.id, body).then(function () { $("q-dialog").close(); loadQuestions(true); loadBanks(state.bank); })
       .catch(function (err) { setMsg("e-msg", err.message); })

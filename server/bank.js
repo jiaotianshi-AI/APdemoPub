@@ -59,12 +59,22 @@ function matchTags(given, vocab) {
 
 const naturalSort = (a, b) => a.localeCompare(b, 'en', { numeric: true, sensitivity: 'base' });
 
+// 题组的答案存成 "C,A,D"（一个小问一个，没有答案的位置留空，如 "C,,D"）
+const splitAnswers = (key, n) => { const a = String(key || '').split(',').map((x) => x.trim().toUpperCase()); while (a.length < n) a.push(''); return a.slice(0, Math.max(n, 1)); };
+
+// 合并后的题目：除主文件外的其他 PDF
+const extraFiles = (qid, kind) => db.prepare('SELECT file_id FROM bq_question_files WHERE question_id = ? AND kind = ? ORDER BY pos, id').all(qid, kind).map((r) => r.file_id);
+
 function questionView(r) {
+  const n = r.part_count || 1;
   return {
     id: r.id, bankId: r.bank_id, year: r.year, number: r.number, type: r.qtype, tags: parseArr(r.tags),
-    answerKey: r.answer_key, answerSource: r.answer_source, maxScore: r.max_score, status: r.status, flags: parseArr(r.flags),
+    answerKey: r.answer_key, answers: r.qtype === 'mcq' ? splitAnswers(r.answer_key, n) : [], partCount: n, partsChecked: !!r.parts_checked,
+    answerSource: r.answer_source, maxScore: r.max_score, status: r.status, flags: parseArr(r.flags),
     error: r.ai_error, sourceName: r.source_name, enabled: !!r.enabled,
-    questionFileId: r.question_file_id, rubricFileId: r.rubric_file_id, jobId: r.job_id, createdAt: r.created_at
+    questionFileId: r.question_file_id, rubricFileId: r.rubric_file_id,
+    extraQuestionFileIds: extraFiles(r.id, 'question'), extraRubricFileIds: extraFiles(r.id, 'rubric'),
+    jobId: r.job_id, createdAt: r.created_at
   };
 }
 
@@ -241,9 +251,11 @@ function computeFlags(q) {
   if (!(Array.isArray(q.tags) ? q.tags : parseArr(q.tags)).length) flags.push('no_tags');
   if (!q.year) flags.push('no_year');
   if (!q.number) flags.push('no_number');
-  if (q.qtype === 'mcq' && !q.answer_key) flags.push('no_answer');
+  const n = q.part_count || 1;
+  if (q.qtype === 'mcq' && splitAnswers(q.answer_key, n).some((a) => !a)) flags.push('no_answer');
   if (q.qtype === 'mcq' && q.answer_source === 'ai') flags.push('answer_by_ai');
   if (q.qtype === 'frq' && !q.rubric_file_id) flags.push('no_rubric');
+  if (n > 1 && !q.parts_checked) flags.push('group_check');   // AI 认为是题组：请管理员核对小问数量
   return flags;
 }
 
@@ -256,10 +268,12 @@ const ANALYZE_SCHEMA = {
     number: { type: 'string' },
     tags: { type: 'array', items: { type: 'string' } },
     answer: { type: 'string' },
+    answers: { type: 'array', items: { type: 'string' } },
+    part_count: { type: 'integer' },
     answer_found_in_pdf: { type: 'boolean' },
     max_score: { type: 'integer' }
   },
-  required: ['type', 'year', 'number', 'tags', 'answer', 'answer_found_in_pdf', 'max_score'],
+  required: ['type', 'year', 'number', 'tags', 'answer', 'answers', 'part_count', 'answer_found_in_pdf', 'max_score'],
   additionalProperties: false
 };
 const ANALYZE_SYSTEM = (subject) => `You catalogue one ${subject || 'AP'} exam question for a question bank. You get the question PDF and, when available, its scoring guideline or an answer-key table (PDF).
@@ -267,7 +281,9 @@ Return:
 - "type": "mcq" (multiple choice) or "frq" (free response).
 - "year": the 4-digit exam year (use the hint if the PDF does not say; 0 if unknown). "number": the question number (e.g. "3", "2a"; "" if unknown).
 - "tags": 1 to ${MAX_TAGS_PER_QUESTION} knowledge points that the question really tests, copied EXACTLY from the given list, most relevant first. Never invent a tag.
-- "answer": for a multiple-choice question, the correct option letter (A-E). First look for it in the PDFs given (answer key, scoring guideline, or marked in the question). If it is not there, work it out yourself with your own knowledge and set "answer_found_in_pdf" to false. For free-response questions use "" and false.
+- "part_count": how many separate sub-questions this PDF contains that belong together (a stimulus or passage followed by several consecutive multiple-choice questions, or a free-response question with parts (a), (b), (c)...). 1 when it is a single question. Do not split them: they stay one unit.
+- "answers": only when "type" is "mcq" and "part_count" is greater than 1: the correct option letter of each sub-question in order (exactly "part_count" letters, "" for one you cannot determine); otherwise [].
+- "answer": for a single multiple-choice question, the correct option letter (A-E). First look for it in the PDFs given (answer key, scoring guideline, or marked in the question). If it is not there, work it out yourself with your own knowledge and set "answer_found_in_pdf" to false. For free-response questions use "" and false.
 - "max_score": for a free-response question, the maximum raw points if the scoring guideline states it, otherwise 0.
 Base everything on the documents. Reply in JSON.`;
 
@@ -292,7 +308,9 @@ async function analyzeQuestion(id) {
       if (k) rubricId = k.file_id;
     }
     const pdfs = [{ label: 'Question', buf: rd(q.question_file_id) }];
+    extraFiles(id, 'question').forEach((fid, i) => pdfs.push({ label: `Question (continued ${i + 1})`, buf: rd(fid) }));
     if (rubricId) pdfs.push({ label: 'Scoring guideline or answer key', buf: rd(rubricId) });
+    extraFiles(id, 'rubric').forEach((fid, i) => pdfs.push({ label: `Scoring guideline (continued ${i + 1})`, buf: rd(fid) }));
     const user = `<hints>\nfile name: ${q.source_name}\nyear hint: ${q.year || 'unknown'}\nnumber hint: ${q.number || 'unknown'}\ntype hint: ${q.qtype}\n</hints>\n\n<knowledge_point_list>\n${vocab.join('\n')}\n</knowledge_point_list>`;
     let r;
     try {
@@ -303,16 +321,21 @@ async function analyzeQuestion(id) {
     const year = q.year || (Number.isInteger(j.year) && j.year >= 1990 && j.year <= 2100 ? j.year : null);
     const number = q.number || (typeof j.number === 'string' ? j.number.trim().slice(0, 20) : '');
     const tags = matchTags(Array.isArray(j.tags) ? j.tags : [], vocab);
+    const aiParts = Number.isInteger(j.part_count) && j.part_count >= 1 && j.part_count <= 30 ? j.part_count : 1;
+    const parts = q.parts_checked ? (q.part_count || 1) : aiParts;   // 管理员核对过（或合并出来的）小问数量不被 AI 覆盖
     let answer = '', source = '';
     if (qtype === 'mcq') {
-      const a = String(j.answer || '').trim().toUpperCase().match(/[A-E]/);
-      if (a) { answer = a[0]; source = j.answer_found_in_pdf === true ? 'pdf' : 'ai'; }
+      let list;
+      if (parts > 1) list = (Array.isArray(j.answers) ? j.answers : []).slice(0, parts).map((x) => (String(x || '').trim().toUpperCase().match(/[A-E]/) || [''])[0]);
+      else { const a = String(j.answer || '').trim().toUpperCase().match(/[A-E]/); list = [a ? a[0] : '']; }
+      while (list.length < parts) list.push('');
+      if (list.some((x) => x)) { answer = parts > 1 ? list.join(',') : list[0]; source = j.answer_found_in_pdf === true ? 'pdf' : 'ai'; }
     }
-    const flags = computeFlags({ tags, year, number, qtype, answer_key: answer, answer_source: source, rubric_file_id: qtype === 'mcq' ? rubricId : q.rubric_file_id });
+    const flags = computeFlags({ tags, year, number, qtype, part_count: parts, parts_checked: q.parts_checked, answer_key: answer, answer_source: source, rubric_file_id: qtype === 'mcq' ? rubricId : q.rubric_file_id });
     const maxScore = qtype === 'frq' && Number.isInteger(j.max_score) && j.max_score > 0 && j.max_score <= 100 ? j.max_score : null;
-    db.prepare(`UPDATE bq_questions SET qtype = ?, year = ?, number = ?, tags = ?, answer_key = ?, answer_source = ?, max_score = ?, rubric_file_id = ?,
+    db.prepare(`UPDATE bq_questions SET qtype = ?, year = ?, number = ?, tags = ?, answer_key = ?, answer_source = ?, max_score = ?, rubric_file_id = ?, part_count = ?,
       status = 'done', flags = ?, ai_error = '', updated_at = ? WHERE id = ?`)
-      .run(qtype, year, number, JSON.stringify(tags), answer, source, maxScore, qtype === 'mcq' ? rubricId : q.rubric_file_id, JSON.stringify(flags), now(), id);
+      .run(qtype, year, number, JSON.stringify(tags), answer, source, maxScore, qtype === 'mcq' ? rubricId : q.rubric_file_id, parts, JSON.stringify(flags), now(), id);
   } catch (e) {
     fail('分析出错了：' + (e && e.message ? e.message : e));
   } finally { analyzing.delete(id); }
@@ -374,4 +397,4 @@ function reanalyze(id) {
   kick();
 }
 
-module.exports = { computeFlags, AP_BIO_TAGS, cleanTagList, matchTags, parseArr, questionView, createJob, addSingle, reanalyze, resume, kick, zipPathFor, naturalSort, stop() { stopped = true; } };
+module.exports = { computeFlags, splitAnswers, extraFiles, AP_BIO_TAGS, cleanTagList, matchTags, parseArr, questionView, createJob, addSingle, reanalyze, resume, kick, zipPathFor, naturalSort, stop() { stopped = true; } };

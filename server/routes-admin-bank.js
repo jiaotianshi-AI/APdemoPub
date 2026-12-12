@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { db, audit } = require('./db');
+const { db, audit, transaction } = require('./db');
 const config = require('./config');
 const files = require('./files');
 const zip = require('./zip');
@@ -181,9 +181,10 @@ async function updateQuestion(req, res, ctx, id) {
   const q = questionRow(id);
   const b = bankRow(q.bank_id);
   const body = await readJson(req);
-  const allowed = ['year', 'number', 'type', 'tags', 'answerKey', 'maxScore', 'enabled'];
-  if (!Object.keys(body).length || Object.keys(body).some((k) => !allowed.includes(k))) throw httpError(400, 'BAD_FIELDS', '只能修改年度、题号、类型、知识点、答案、满分和启用状态。');
-  const n = { year: q.year, number: q.number, qtype: q.qtype, tags: bank.parseArr(q.tags), answer_key: q.answer_key, answer_source: q.answer_source, max_score: q.max_score, enabled: q.enabled, rubric_file_id: q.rubric_file_id };
+  const allowed = ['year', 'number', 'type', 'tags', 'answerKey', 'answers', 'partCount', 'maxScore', 'enabled'];
+  if (!Object.keys(body).length || Object.keys(body).some((k) => !allowed.includes(k))) throw httpError(400, 'BAD_FIELDS', '只能修改年度、题号、类型、知识点、答案、小问数量、满分和启用状态。');
+  const n = { year: q.year, number: q.number, qtype: q.qtype, tags: bank.parseArr(q.tags), answer_key: q.answer_key, answer_source: q.answer_source, max_score: q.max_score, enabled: q.enabled, rubric_file_id: q.rubric_file_id, part_count: q.part_count || 1, parts_checked: q.parts_checked };
+  let answers = null;
   if ('year' in body) {
     if (body.year !== null && !(Number.isInteger(body.year) && body.year >= 1990 && body.year <= 2100)) throw httpError(422, 'INVALID_YEAR', '年度必须是 1990–2100 之间的整数，或留空。');
     n.year = body.year;
@@ -201,10 +202,26 @@ async function updateQuestion(req, res, ctx, id) {
     if (body.tags.some((t) => !keys.has(String(t).trim().toLowerCase()))) throw httpError(422, 'UNKNOWN_TAG', '知识点必须来自这个题库的词表。');
     n.tags = matched;
   }
+  if ('partCount' in body) {
+    if (!(Number.isInteger(body.partCount) && body.partCount >= 1 && body.partCount <= 30)) throw httpError(422, 'INVALID_PARTS', '小问数量必须是 1–30 的整数。');
+    n.part_count = body.partCount; n.parts_checked = 1;
+  }
+  if ('answers' in body) {
+    if (!Array.isArray(body.answers) || body.answers.length > 30 || body.answers.some((a) => typeof a !== 'string' || !/^[A-Ea-e]?$/.test(a.trim()))) throw httpError(422, 'INVALID_ANSWER', '每个小问的答案必须是 A–E 中的一个，或留空。');
+    answers = body.answers.map((a) => a.trim().toUpperCase());
+  }
   if ('answerKey' in body) {
     const a = typeof body.answerKey === 'string' ? body.answerKey.trim().toUpperCase() : null;
-    if (a === null || !/^[A-E]?$/.test(a)) throw httpError(422, 'INVALID_ANSWER', '答案必须是 A–E 中的一个，或留空。');
+    if (a === null || !/^[A-E]?$/.test(a) || ((n.part_count > 1) && a)) throw httpError(422, 'INVALID_ANSWER', n.part_count > 1 ? '题组请用“每个小问的答案”填写。' : '答案必须是 A–E 中的一个，或留空。');
     if (a !== q.answer_key) { n.answer_key = a; n.answer_source = a ? 'admin' : ''; }
+  }
+  if (n.qtype === 'mcq' && (answers || n.part_count !== (q.part_count || 1))) {   // 小问数量变了或给了答案列表：重新排好答案
+    const cur = answers || bank.splitAnswers(n.answer_key, q.part_count || 1);
+    const list = bank.splitAnswers(cur.join(','), n.part_count);
+    const joined = n.part_count > 1 ? list.join(',') : list[0];
+    const was = n.answer_key;
+    n.answer_key = list.some((x) => x) ? joined : '';
+    if (answers && n.answer_key !== was) n.answer_source = n.answer_key ? 'admin' : '';
   }
   if ('maxScore' in body) {
     if (body.maxScore !== null && !(Number.isInteger(body.maxScore) && body.maxScore >= 1 && body.maxScore <= 100)) throw httpError(422, 'INVALID_SCORE', '满分必须是 1–100 的整数，或留空。');
@@ -212,17 +229,67 @@ async function updateQuestion(req, res, ctx, id) {
   }
   if ('enabled' in body) { if (typeof body.enabled !== 'boolean') throw httpError(422, 'INVALID_ENABLED', '启用状态不正确。'); n.enabled = body.enabled ? 1 : 0; }
   const flags = bank.computeFlags(n);
-  db.prepare(`UPDATE bq_questions SET year = ?, number = ?, qtype = ?, tags = ?, answer_key = ?, answer_source = ?, max_score = ?, enabled = ?, flags = ?, updated_at = ? WHERE id = ?`)
-    .run(n.year, n.number, n.qtype, JSON.stringify(n.tags), n.answer_key, n.answer_source, n.max_score, n.enabled, JSON.stringify(flags), now(), id);
+  db.prepare(`UPDATE bq_questions SET year = ?, number = ?, qtype = ?, tags = ?, answer_key = ?, answer_source = ?, max_score = ?, enabled = ?, part_count = ?, parts_checked = ?, flags = ?, updated_at = ? WHERE id = ?`)
+    .run(n.year, n.number, n.qtype, JSON.stringify(n.tags), n.answer_key, n.answer_source, n.max_score, n.enabled, n.part_count, n.parts_checked, JSON.stringify(flags), now(), id);
   audit(ctx.account.username, 'bank_edit_question', b.name, `#${id}`);
   sendJson(res, 200, { question: bank.questionView(questionRow(id)) });
+}
+
+// 把几道题合并成一道（一个整体）：第一个是“主题”，其余的 PDF 挂到它下面；小问数量相加、答案按顺序接起来
+async function mergeQuestions(req, res, ctx, bankId) {
+  const b = bankRow(bankId);
+  const body = await readJson(req);
+  const ids = body && Array.isArray(body.ids) ? body.ids : [];
+  if (Object.keys(body || {}).some((k) => k !== 'ids') || ids.length < 2 || ids.length > 30 || ids.some((x) => !Number.isInteger(x)) || new Set(ids).size !== ids.length) throw httpError(422, 'INVALID_IDS', '请选择 2–30 道不同的题目来合并。');
+  const rows = ids.map((id) => db.prepare('SELECT * FROM bq_questions WHERE id = ? AND bank_id = ?').get(id, bankId));
+  if (rows.some((x) => !x)) throw httpError(404, 'NOT_FOUND', '有的题目不在这个题库里。');
+  if (rows.some((x) => ['pending', 'analyzing'].includes(x.status))) throw httpError(409, 'BUSY', '有的题目还在分析中，请等分析完再合并。');
+  if (new Set(rows.map((x) => x.qtype)).size > 1) throw httpError(422, 'MIXED_TYPES', '选择题和 FRQ 不能合并成一题。请先把类型改成一致。');
+  for (const x of rows) if (db.prepare('SELECT 1 FROM bq_attempts WHERE question_id = ? LIMIT 1').get(x.id)) throw httpError(409, 'HAS_ATTEMPTS', `题目 #${x.id} 已经有学生答题记录，不能合并。`);
+  const main = rows[0], mcq = main.qtype === 'mcq';
+  const vocab = bank.parseArr(b.tags);
+  let pos, parts = 0, answers = [], score = 0, anyScore = false, aiAnswer = false;
+  const tags = [], extraQ = [], extraR = [];
+  for (const x of rows) {
+    const n = x.part_count || 1;
+    parts += n;
+    if (mcq) { answers.push(...bank.splitAnswers(x.answer_key, n)); if (x.answer_source === 'ai') aiAnswer = true; }
+    if (x.max_score) { score += x.max_score; anyScore = true; }
+    for (const t of bank.parseArr(x.tags)) if (!tags.includes(t)) tags.push(t);
+    if (x !== main) {
+      extraQ.push(x.question_file_id, ...bank.extraFiles(x.id, 'question'));
+      if (x.rubric_file_id && x.rubric_file_id !== main.rubric_file_id && !extraR.includes(x.rubric_file_id)) extraR.push(x.rubric_file_id);
+      extraR.push(...bank.extraFiles(x.id, 'rubric').filter((f) => !extraR.includes(f)));
+    }
+  }
+  if (parts > 30) throw httpError(422, 'TOO_MANY_PARTS', '合并后小问超过 30 个，请少选几道。');
+  const rubricId = main.rubric_file_id || null;
+  const finalAnswers = mcq ? answers.join(',') : '';
+  const source = mcq ? (aiAnswer ? 'ai' : answers.some((a) => a) ? (rows.every((x) => x.answer_source === 'pdf' || !x.answer_key) ? 'pdf' : 'admin') : '') : '';
+  transaction(() => {
+    const ins = db.prepare('INSERT INTO bq_question_files (question_id, file_id, kind, pos) VALUES (?, ?, ?, ?)');
+    const keepQ = bank.extraFiles(main.id, 'question'), keepR = bank.extraFiles(main.id, 'rubric');
+    pos = keepQ.length;
+    for (const f of extraQ) ins.run(main.id, f, 'question', pos++);
+    pos = keepR.length;
+    for (const f of extraR) if (!keepR.includes(f)) ins.run(main.id, f, 'rubric', pos++);
+    const flags = bank.computeFlags({ tags, year: main.year, number: main.number, qtype: main.qtype, part_count: parts, parts_checked: 1, answer_key: finalAnswers, answer_source: source, rubric_file_id: rubricId || (extraR[0] || null) });
+    db.prepare('UPDATE bq_questions SET part_count = ?, parts_checked = 1, answer_key = ?, answer_source = ?, tags = ?, max_score = ?, flags = ?, updated_at = ? WHERE id = ?')
+      .run(parts, finalAnswers, source, JSON.stringify(tags.filter((t) => vocab.includes(t)).slice(0, 6)), anyScore ? Math.min(score, 100) : null, JSON.stringify(flags), now(), main.id);
+    for (const x of rows.slice(1)) {   // 其余题的行删掉（文件已挂到主题下；级联删除它们自己的续页行之前先挂好了）
+      db.prepare('DELETE FROM bq_questions WHERE id = ?').run(x.id);
+    }
+  });
+  audit(ctx.account.username, 'bank_merge_questions', b.name, ids.map((i) => '#' + i).join('+'));
+  sendJson(res, 200, { question: bank.questionView(questionRow(main.id)) });
 }
 
 function deleteQuestion(res, ctx, id) {
   const q = questionRow(id);
   if (db.prepare('SELECT 1 FROM bq_attempts WHERE question_id = ? LIMIT 1').get(id)) throw httpError(409, 'HAS_ATTEMPTS', '这道题已经有学生答题记录，不能删除。可以把它停用。');
+  const extra = db.prepare('SELECT file_id FROM bq_question_files WHERE question_id = ?').all(id).map((x) => x.file_id);
   db.prepare('DELETE FROM bq_questions WHERE id = ?').run(id);
-  files.deleteIfUnreferenced([q.question_file_id, q.rubric_file_id].filter(Boolean));
+  files.deleteIfUnreferenced([q.question_file_id, q.rubric_file_id, ...extra].filter(Boolean));
   audit(ctx.account.username, 'bank_delete_question', String(q.bank_id), `#${id}`);
   sendJson(res, 200, { ok: true });
 }
@@ -239,7 +306,7 @@ async function setRubric(req, res, ctx, id) {
   const f = await files.saveUpload(req, ctx.account.id);
   db.prepare('UPDATE bq_questions SET rubric_file_id = ?, updated_at = ? WHERE id = ?').run(f.id, now(), id);
   const row = questionRow(id);
-  db.prepare('UPDATE bq_questions SET flags = ? WHERE id = ?').run(JSON.stringify(bank.computeFlags({ tags: bank.parseArr(row.tags), year: row.year, number: row.number, qtype: row.qtype, answer_key: row.answer_key, answer_source: row.answer_source, rubric_file_id: f.id })), id);
+  db.prepare('UPDATE bq_questions SET flags = ? WHERE id = ?').run(JSON.stringify(bank.computeFlags({ tags: bank.parseArr(row.tags), year: row.year, number: row.number, qtype: row.qtype, part_count: row.part_count, parts_checked: row.parts_checked, answer_key: row.answer_key, answer_source: row.answer_source, rubric_file_id: f.id })), id);
   if (q.rubric_file_id) files.deleteIfUnreferenced([q.rubric_file_id]);
   audit(ctx.account.username, 'bank_set_rubric', String(q.bank_id), `#${id}`);
   sendJson(res, 200, { question: bank.questionView(questionRow(id)) });
@@ -247,7 +314,7 @@ async function setRubric(req, res, ctx, id) {
 
 function sendBankFile(req, res, fileId) {
   const f = Number.isInteger(fileId) ? db.prepare('SELECT * FROM files WHERE id = ?').get(fileId) : null;
-  const used = f && db.prepare('SELECT 1 FROM bq_questions WHERE question_file_id = ? OR rubric_file_id = ? UNION ALL SELECT 1 FROM bq_job_files WHERE file_id = ? LIMIT 1').get(fileId, fileId, fileId);
+  const used = f && db.prepare('SELECT 1 FROM bq_questions WHERE question_file_id = ? OR rubric_file_id = ? UNION ALL SELECT 1 FROM bq_job_files WHERE file_id = ? UNION ALL SELECT 1 FROM bq_question_files WHERE file_id = ? LIMIT 1').get(fileId, fileId, fileId, fileId);
   if (!used) throw httpError(404, 'NOT_FOUND', '没有找到这个文件。');
   files.sendPdf(req, res, f);
 }
@@ -321,6 +388,8 @@ module.exports = async function adminBankApi(req, res, pathname, ctx) {
     if (m[2] === 'questions' && M === 'GET') return listQuestions(res, id, url);
     if (m[2] === 'questions' && M === 'POST') return addQuestion(req, res, ctx, id);
   }
+  m = /^\/api\/admin\/bank\/banks\/(\d+)\/merge$/.exec(pathname);
+  if (m && M === 'POST') return mergeQuestions(req, res, ctx, Number(m[1]));
   m = /^\/api\/admin\/bank\/questions\/(\d+)(?:\/(reanalyze|rubric))?$/.exec(pathname);
   if (m) {
     const id = Number(m[1]);

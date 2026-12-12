@@ -212,6 +212,73 @@ test("题目：列表筛选（年度、类型、知识点、需要检查）、�
 });
 
 /* ---------- 使用记录 ---------- */
+test("题组：设置小问数量和每个小问的答案；合并为一题（PDF、小问、答案、知识点按顺序合并；类型不同/有答题记录/不在同一题库时拒绝）", async ({ playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  const b = await makeBank(admin);
+  const patch = (id, data) => admin.patch(`/api/admin/bank/questions/${id}`, { headers: H, data });
+  const m1 = seedQuestion(b.id, { number: "7", qtype: "mcq", tags: ["4.3 Signal Transduction"] });
+  // 一道题有 3 个小问：答案按顺序存；没填的位置是空，仍然提示缺答案
+  let r = await patch(m1.id, { partCount: 3, answers: ["c", "A", ""] });
+  expect(r.status(), await r.text()).toBe(200);
+  let q = (await r.json()).question;
+  expect([q.partCount, q.answers, q.answerKey, q.answerSource, q.partsChecked]).toEqual([3, ["C", "A", ""], "C,A,", "admin", true]);
+  expect(q.flags).toContain("no_answer");
+  expect(q.flags).not.toContain("group_check");
+  r = await patch(m1.id, { answers: ["C", "A", "D"] });
+  q = (await r.json()).question;
+  expect([q.answerKey, q.flags.includes("no_answer")]).toEqual(["C,A,D", false]);
+  // 减少小问数量 → 多出来的答案被去掉；单个答案不能用在题组上
+  expect((await patch(m1.id, { answerKey: "B" })).status()).toBe(422);
+  q = (await (await patch(m1.id, { partCount: 2 })).json()).question;
+  expect([q.answers, q.answerKey]).toEqual([["C", "A"], "C,A"]);
+  for (const bad of [{ partCount: 0 }, { partCount: 31 }, { partCount: "2" }, { answers: ["F"] }, { answers: "A" }, { answers: [1] }]) expect((await patch(m1.id, bad)).status(), JSON.stringify(bad)).toBe(422);
+  // 合并：m1（2 个小问 C,A）+ m2（1 个小问 D）+ m3（2 个小问，答案缺）
+  const m2 = seedQuestion(b.id, { number: "8", qtype: "mcq", tags: ["6.4 Translation"] });
+  await patch(m2.id, { answerKey: "D" });
+  const m3 = seedQuestion(b.id, { number: "9", qtype: "mcq", tags: ["4.3 Signal Transduction", "1.1 Water"] });
+  await patch(m3.id, { partCount: 2 });
+  const merge = (ids, bankId) => admin.post(`/api/admin/bank/banks/${bankId || b.id}/merge`, { headers: H, data: { ids } });
+  r = await merge([m1.id, m2.id, m3.id]);
+  expect(r.status(), await r.text()).toBe(200);
+  q = (await r.json()).question;
+  expect(q.id).toBe(m1.id);
+  expect([q.partCount, q.answers, q.partsChecked]).toEqual([5, ["C", "A", "D", "", ""], true]);
+  expect(q.tags).toEqual(["4.3 Signal Transduction", "6.4 Translation", "1.1 Water"]);
+  expect(q.extraQuestionFileIds).toEqual([m2.fileId, m3.fileId]);
+  expect(q.flags).toContain("no_answer");
+  const list = (await (await admin.get(`/api/admin/bank/banks/${b.id}/questions`)).json()).questions;
+  expect(list.map((x) => x.id)).toEqual([m1.id]);                 // 被并进去的两道题不再单独出现
+  // 并进来的 PDF 仍可查看，也不会被当成没用的文件清理掉
+  fs.writeFileSync(require("../server/files").pathFor(db.prepare("SELECT stored_name FROM files WHERE id = ?").get(m3.fileId).stored_name), fakePdf("merged"));
+  expect((await admin.get(`/api/admin/bank/files/${m3.fileId}`)).status()).toBe(200);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM files WHERE id IN (?, ?)").get(m2.fileId, m3.fileId).n).toBe(2);
+  // 删除合并后的题：续页 PDF 一起清理
+  // 拒绝的情况
+  const f1 = seedQuestion(b.id, { number: "1", qtype: "frq", rubric: true }), f2 = seedQuestion(b.id, { number: "2", qtype: "frq", rubric: true });
+  const m4 = seedQuestion(b.id, { number: "10", qtype: "mcq" });
+  expect((await merge([f1.id, m4.id])).status()).toBe(422);          // 类型不同
+  expect((await merge([f1.id])).status()).toBe(422);                 // 至少两道
+  expect((await merge([f1.id, f1.id])).status()).toBe(422);          // 重复
+  expect((await merge([f1.id, 999999])).status()).toBe(404);
+  const other = await makeBank(admin);
+  const o1 = seedQuestion(other.id, { qtype: "frq" });
+  expect((await merge([f1.id, o1.id])).status()).toBe(404);          // 不在同一个题库
+  const busy = seedQuestion(b.id, { number: "3", qtype: "frq", status: "analyzing" });
+  expect((await merge([f1.id, busy.id])).status()).toBe(409);
+  db.prepare("INSERT INTO bq_attempts (question_id, bank_id, student_name, answered_at) VALUES (?, ?, 'x', ?)").run(f2.id, b.id, new Date().toISOString());
+  expect((await merge([f1.id, f2.id])).status()).toBe(409);          // 有答题记录
+  expect((await (await admin.post(`/api/admin/bank/banks/${b.id}/merge`, { headers: H, data: { ids: [f1.id, m4.id], x: 1 } })).status())).toBe(422);
+  // FRQ 合并：满分相加，评分标准都保留
+  const g1 = seedQuestion(b.id, { number: "4", qtype: "frq", rubric: true }), g2 = seedQuestion(b.id, { number: "5", qtype: "frq", rubric: true });
+  await patch(g1.id, { maxScore: 4 }); await patch(g2.id, { maxScore: 6 });
+  q = (await (await merge([g1.id, g2.id])).json()).question;
+  expect([q.maxScore, q.partCount, q.rubricFileId, q.extraRubricFileIds, q.extraQuestionFileIds]).toEqual([10, 2, g1.rubricId, [g2.rubricId], [g2.fileId]]);
+  // 删除合并后的题 → 续页文件一起清理
+  expect((await admin.delete(`/api/admin/bank/questions/${g1.id}`, { headers: H })).status()).toBe(200);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM bq_question_files WHERE question_id = ?").get(g1.id).n).toBe(0);
+  await admin.dispose();
+});
+
 test("使用记录：列表、按学生/题目/日期筛选、导出 CSV（BOM、中文表头、防公式注入、按管理员时区）", async ({ playwright, baseURL }) => {
   const admin = await adminCtx(playwright, baseURL);
   const b = await makeBank(admin, { name: uid("log") });
@@ -374,4 +441,44 @@ test("知识点匹配：按编号对到词表（三级编号精确匹配，不�
   expect(matchTags(["1.1.1", "1.1.2", "1.1.3", "1.2.1", "1.2.2"], v).length).toBe(4);
   const flat = ["4.3 Signal Transduction", "6.4 Translation"];
   expect(matchTags(["4.3", "6.4 translation"], flat)).toEqual(flat); // 旧的两级词表仍然可用
+});
+
+test("页面：题组——编辑小问数量和每个小问的答案；勾选两张卡片合并为一题", async ({ page, playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  const b = await makeBank(admin);
+  const a = seedQuestion(b.id, { year: 2021, number: "20", qtype: "mcq", tags: ["4.3 Signal Transduction"] });
+  const c = seedQuestion(b.id, { year: 2021, number: "21", qtype: "mcq", tags: [] });
+  await page.addInitScript((id) => { try { localStorage.setItem("bankSel", String(id)); } catch (e) { /* 忽略 */ } }, b.id);
+  await loginPage(page, "e2e_admin");
+  await page.goto("/admin/bank");
+  const ca = page.locator(`.q-card[data-id="${a.id}"]`), cc = page.locator(`.q-card[data-id="${c.id}"]`);
+  await expect(ca).toBeVisible();
+  await expect(page.locator("#q-merge")).toBeDisabled();
+  // 编辑：3 个小问，每个小问各选一个答案
+  await ca.getByRole("button", { name: `编辑 #${a.id}` }).click();
+  await expect(page.locator("#e-answers-box")).toBeHidden();
+  await page.fill("#e-parts", "3");
+  await expect(page.locator("#e-answers-box")).toBeVisible();
+  await expect(page.locator("#e-answer-box")).toBeHidden();
+  await page.locator("#e-answers select").nth(0).selectOption("C");
+  await page.locator("#e-answers select").nth(1).selectOption("A");
+  await page.locator("#e-answers select").nth(2).selectOption("D");
+  await page.click("#e-save");
+  await expect(page.locator("#q-dialog")).toBeHidden();
+  await expect(ca.locator(".chip.group")).toHaveText("题组 · 3 个小问");
+  await expect(ca).toContainText("答案 C A D");
+  // 勾选两张卡片 → 合并
+  await ca.getByRole("checkbox", { name: `选择 #${a.id} 用于合并` }).check();
+  await expect(page.locator("#q-merge")).toBeDisabled();
+  await cc.getByRole("checkbox", { name: `选择 #${c.id} 用于合并` }).check();
+  await expect(page.locator("#q-merge")).toBeEnabled();
+  await page.click("#q-merge");
+  await expect(page.locator("#confirm-message")).toContainText(`#${a.id}`);
+  await page.click("#confirm-ok");
+  await expect(cc).toHaveCount(0);
+  await expect(ca.locator(".chip.group")).toHaveText("题组 · 4 个小问");
+  await expect(ca.getByRole("link", { name: "看题目 PDF 2" })).toHaveAttribute("href", `/api/admin/bank/files/${c.fileId}`);
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.map((v) => v.id + ": " + v.nodes.map((n) => n.html.slice(0, 80)).join(" | "))).toEqual([]);
+  await admin.dispose();
 });

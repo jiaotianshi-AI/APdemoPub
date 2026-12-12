@@ -55,3 +55,10 @@ dialog textarea { padding: 10px 12px; border: 1px solid #94a3b8; border-radius: 
 .tag-opt input, .check input { width: 22px; height: 22px; flex: none; }
 .check { display: flex; align-items: center; gap: 8px; margin-top: 12px; min-height: 44px; }
 @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } }
+
+.merge-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.q-pick { width: 22px; height: 22px; margin: 0 4px 0 0; flex: none; }
+.chip.group { background: #dcfce7; color: #14532d; }
+.part-answers { display: flex; flex-wrap: wrap; gap: 8px; }
+.part-ans { display: inline-flex; align-items: center; gap: 4px; }
+.part-ans select { min-height: 40px; }

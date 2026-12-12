@@ -461,6 +461,22 @@ CREATE INDEX IF NOT EXISTS idx_bq_att_student ON bq_attempts (student_id, answer
 CREATE INDEX IF NOT EXISTS idx_bq_att_time ON bq_attempts (answered_at);
 `);
 if (startVersion < 13) db.exec('PRAGMA user_version = 13');
+// 14 = 题组：一道题可以有多个小问（共用题干）、多个 PDF（合并为一题）
+for (const [col, ddl] of [['part_count', 'INTEGER NOT NULL DEFAULT 1'], ['parts_checked', 'INTEGER NOT NULL DEFAULT 0']]) {
+  if (!db.prepare('PRAGMA table_info(bq_questions)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE bq_questions ADD COLUMN ${col} ${ddl}`);
+}
+db.exec(`
+CREATE TABLE IF NOT EXISTS bq_question_files (   -- 合并后的题目：除主 PDF 以外的题目 PDF / 评分标准 PDF（按 pos 排序）
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id INTEGER NOT NULL REFERENCES bq_questions(id) ON DELETE CASCADE,
+  file_id INTEGER NOT NULL REFERENCES files(id),
+  kind TEXT NOT NULL CHECK (kind IN ('question', 'rubric')),
+  pos INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_bq_qf_q ON bq_question_files (question_id);
+CREATE INDEX IF NOT EXISTS idx_bq_qf_f ON bq_question_files (file_id);
+`);
+if (startVersion < 14) db.exec('PRAGMA user_version = 14');
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 
 // 事务辅助：fn 抛异常则回滚

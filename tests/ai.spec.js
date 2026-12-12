@@ -1819,3 +1819,44 @@ test("题库导入：zip 里套 zip（多层）→ 展开到最后一层才找�
   expect(j2.message).toContain("没有找到 PDF");
   await admin.dispose();
 });
+
+test("题库题组：AI 识别出共用题干的多个小问（小问数量、每个小问的答案）→ 标记请核对；管理员核对后不被重新分析覆盖；合并后的题把所有 PDF 一起发给 AI", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const b = await bankWith(admin);
+  await importZip(admin, b.id, makeZip([
+    { name: "2021_MCQ_20.pdf", data: fakePdf("TAGS=3.2 PARTS=3 ANSWERS=C,A,D") },
+    { name: "2021_MCQ_30.pdf", data: fakePdf("TAGS=3.3 PARTS=5 ANSWERS=B,B") },
+    { name: "2021_Q1.pdf", data: fakePdf("TAGS=4.3 MAX=8 PARTS=4") },
+    { name: "2021_Q1_scoring.pdf", data: fakePdf("scoring") }
+  ]));
+  const job = await waitJob(admin, b.id);
+  expect(job.status, job.message).toBe("done");
+  const qs = await bankQs(admin, b.id);
+  const g = qs.find((q) => q.number === "20"), short = qs.find((q) => q.number === "30"), f = qs.find((q) => q.type === "frq");
+  expect([g.partCount, g.answers, g.answerKey, g.answerSource]).toEqual([3, ["C", "A", "D"], "C,A,D", "pdf"]);
+  expect(g.flags).toEqual(["group_check"]);
+  expect([short.partCount, short.answers]).toEqual([5, ["B", "B", "", "", ""]]);   // AI 少给了答案：缺的留空并提示缺答案
+  expect(short.flags).toEqual(expect.arrayContaining(["no_answer", "group_check"]));
+  expect([f.partCount, f.flags]).toEqual([4, ["group_check"]]);
+  // 管理员核对（保存小问数量）后，重新分析不再改小问数量，标记消失
+  const r = await admin.patch(`/api/admin/bank/questions/${g.id}`, { headers: H, data: { partCount: 3 } });
+  expect((await r.json()).question.flags).toEqual([]);
+  expect((await admin.post(`/api/admin/bank/questions/${g.id}/reanalyze`, { headers: H })).status()).toBe(200);
+  for (let i = 0; i < 40; i++) { const c = (await bankQs(admin, b.id)).find((q) => q.id === g.id); if (c.status === "done" && c.partCount === 3) break; await new Promise((x) => setTimeout(x, 250)); }
+  const again = (await bankQs(admin, b.id)).find((q) => q.id === g.id);
+  expect([again.status, again.partCount, again.flags]).toEqual(["done", 3, []]);
+  // 合并 20 题和 30 题 → 8 个小问；重新分析时两份 PDF 都发给 AI
+  const m = await admin.post(`/api/admin/bank/banks/${b.id}/merge`, { headers: H, data: { ids: [g.id, short.id] } });
+  expect(m.status(), await m.text()).toBe(200);
+  expect((await m.json()).question.partCount).toBe(8);
+  await resetMock(request);
+  await admin.post(`/api/admin/bank/questions/${g.id}/reanalyze`, { headers: H });
+  for (let i = 0; i < 40; i++) { if ((await reqs(request)).some((x) => (x.blocks || []).some((bl) => (bl.text || "").includes("<knowledge_point_list>")))) break; await new Promise((x) => setTimeout(x, 250)); }
+  const ana = (await reqs(request)).filter((x) => (x.blocks || []).some((bl) => (bl.text || "").includes("<knowledge_point_list>")));
+  expect(ana[0].blocks.filter((bl) => bl.type === "document").length).toBe(2);
+  const after = (await bankQs(admin, b.id)).find((q) => q.id === g.id);
+  expect(after.partCount).toBe(8);
+  await admin.dispose();
+});
