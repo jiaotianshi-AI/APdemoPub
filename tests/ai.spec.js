@@ -1858,5 +1858,15 @@ test("题库题组：AI 识别出共用题干的多个小问（小问数量、�
   expect(ana[0].blocks.filter((bl) => bl.type === "document").length).toBe(2);
   const after = (await bankQs(admin, b.id)).find((q) => q.id === g.id);
   expect(after.partCount).toBe(8);
+  // 诊断报告：解压、AI 整理的清单和返回、文件角色、每道题的 AI 过程
+  const rep = await (await admin.get(`/api/admin/bank/banks/${b.id}/diagnostics`)).text();
+  expect(rep).toContain("## 最近一次导入");
+  expect(rep).toContain("PDF 4 个");
+  expect(rep).toContain("发给 AI 的清单");
+  expect(rep).toContain("2021_MCQ_20.pdf");
+  expect(rep).toContain("文件角色");
+  expect(rep).toContain("AI 原始返回");
+  expect(rep).toContain("方式 native-pdf");
+  expect(rep).not.toContain(KEY);
   await admin.dispose();
 });

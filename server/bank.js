@@ -89,6 +89,15 @@ function createJob(bankId, tmpZipPath, sourceName, actor) {
   return id;
 }
 
+// 诊断记录（只给管理员下载诊断报告用）：按“键”合并写入这次导入的 diag
+function jobDiag(jobId, patch) {
+  try {
+    const row = db.prepare('SELECT diag FROM bq_jobs WHERE id = ?').get(jobId);
+    let cur = {}; try { cur = JSON.parse(row && row.diag) || {}; } catch (e) { /* 忽略 */ }
+    db.prepare('UPDATE bq_jobs SET diag = ? WHERE id = ?').run(JSON.stringify(Object.assign(cur, patch)), jobId);
+  } catch (e) { /* 诊断失败不影响导入 */ }
+}
+
 function failJob(job, message) {
   db.prepare("UPDATE bq_jobs SET status = 'error', message = ?, finished_at = ? WHERE id = ?").run(String(message).slice(0, 500), now(), job.id);
   fs.unlink(zipPathFor(job.id), () => {});
@@ -116,7 +125,7 @@ async function walkZip(file, prefix, depth, st) {
       st.bytes += e.size;
       if (st.bytes > MAX_TOTAL_BYTES) throw new zip.ZipError('TOO_BIG', '压缩包解压后的总大小超过上限（3GB）。');
       if (isZip) {
-        if (depth >= MAX_ZIP_DEPTH) { st.skipped++; continue; }
+        if (depth >= MAX_ZIP_DEPTH) { st.skipped++; if (st.skippedList.length < 50) st.skippedList.push({ name: full, reason: `嵌套超过 ${MAX_ZIP_DEPTH} 层，没有展开` }); continue; }
         const buf = zip.readEntry(file, e, { maxBytes: MAX_NESTED_ZIP_BYTES });
         const tmp = path.join(config.uploadDir, 'upload-' + require('crypto').randomBytes(8).toString('hex') + '.tmp');
         fs.writeFileSync(tmp, buf, { mode: 0o600 });
@@ -132,6 +141,7 @@ async function walkZip(file, prefix, depth, st) {
     } catch (err) {
       if (err instanceof zip.ZipError && ['TOO_MANY', 'TOO_BIG'].includes(err.code)) throw err;
       st.skipped++;
+      if (st.skippedList.length < 50) st.skippedList.push({ name: full, reason: err && err.message ? String(err.message).slice(0, 120) : '读取失败' });
     }
     if ((st.n + st.skipped) % 20 === 0) await new Promise((r) => setImmediate(r));
   }
@@ -143,11 +153,13 @@ async function extractJob(job) {
   // 上次中断后重新开始：先清掉这次已经取出的文件，免得重复
   const old = db.prepare('SELECT file_id FROM bq_job_files WHERE job_id = ?').all(job.id).map((r) => r.file_id);
   if (old.length) { db.prepare('DELETE FROM bq_job_files WHERE job_id = ?').run(job.id); files.deleteIfUnreferenced(old); }
-  const st = { jobId: job.id, n: 0, skipped: 0, zips: 0, entries: 0, bytes: 0 };
+  const t0 = Date.now();
+  const st = { jobId: job.id, n: 0, skipped: 0, zips: 0, entries: 0, bytes: 0, skippedList: [] };
   try { await walkZip(file, '', 0, st); } catch (e) {
     return failJob(job, e instanceof zip.ZipError ? e.message : '压缩包无法读取。');
   }
   fs.unlink(file, () => {});
+  jobDiag(job.id, { extract: { pdfs: st.n, innerZips: st.zips, skipped: st.skipped, skippedFiles: st.skippedList, entries: st.entries, uncompressedBytes: st.bytes, ms: Date.now() - t0 } });
   if (!st.n) return failJob(job, st.skipped ? '压缩包里的 PDF 都无法读取（可能损坏、有密码，或单个文件超过大小上限）。' : '压缩包里没有找到 PDF 文件（里面的压缩包也已展开检查）。');
   const parts = [];
   if (st.zips) parts.push(`已展开 ${st.zips} 个里层压缩包。`);
@@ -189,12 +201,13 @@ async function snippetOf(fileId) {
   } catch (e) { return ''; }
 }
 
-async function withRetry(fn) {
+async function withRetry(fn, stats) {
   let last;
   for (let i = 0; i < 3; i++) {
     try { return await fn(); } catch (e) {
       last = e;
       if (!(e && RETRYABLE.has(e.code))) throw e;
+      if (stats) stats.retries = (stats.retries || 0) + 1;
       await sleep(RETRY_MS * (i + 1));
     }
   }
@@ -206,6 +219,7 @@ async function organizeJob(job) {
   if (!bank) return failJob(job, '题库已被删除。');
   const cfg = daily.aiConfig();
   if (!cfg) return failJob(job, 'AI 还没有配置，请先在“AI 评分设置”里填写，然后重新导入。');
+  jobDiag(job.id, { organize: [] });
   const rows = db.prepare('SELECT * FROM bq_job_files WHERE job_id = ?').all(job.id).sort((a, b) => naturalSort(a.name, b.name));
   const mkQ = db.prepare(`INSERT INTO bq_questions (bank_id, job_id, year, number, qtype, question_file_id, rubric_file_id, source_name, status, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`);
@@ -215,7 +229,20 @@ async function organizeJob(job) {
       const chunk = rows.slice(start, start + ORGANIZE_CHUNK);
       const lines = [];
       for (let i = 0; i < chunk.length; i++) lines.push(`[${i}] ${chunk[i].name} | text: ${await snippetOf(chunk[i].file_id) || '(none)'}`);
-      const r = await withRetry(() => ai.askJson(cfg, { system: ORGANIZE_SYSTEM(bank.subject || bank.name), user: '<zip_files>\n' + lines.join('\n') + '\n</zip_files>', schema: ORGANIZE_SCHEMA, maxTokens: 8000 }));
+      const stats = { retries: 0 }, t0 = Date.now();
+      const rec = { chunk: start / ORGANIZE_CHUNK + 1, files: chunk.length, emptySnippets: lines.filter((l) => l.endsWith('| text: (none)')).length, lines: lines.map((l) => l.slice(0, 260)) };
+      let r;
+      try {
+        r = await withRetry(() => ai.askJson(cfg, { system: ORGANIZE_SYSTEM(bank.subject || bank.name), user: '<zip_files>\n' + lines.join('\n') + '\n</zip_files>', schema: ORGANIZE_SCHEMA, maxTokens: 8000 }), stats);
+      } catch (e) {
+        const org = (() => { try { return JSON.parse(db.prepare('SELECT diag FROM bq_jobs WHERE id = ?').get(job.id).diag).organize || []; } catch (x) { return []; } })();
+        jobDiag(job.id, { organize: org.concat([Object.assign(rec, { ms: Date.now() - t0, retries: stats.retries, error: `${e && e.code ? e.code + ': ' : ''}${e && e.message}` })]) });
+        throw e;
+      }
+      {
+        const org = (() => { try { return JSON.parse(db.prepare('SELECT diag FROM bq_jobs WHERE id = ?').get(job.id).diag).organize || []; } catch (x) { return []; } })();
+        jobDiag(job.id, { ai: { provider: r.provider, model: r.model }, organize: org.concat([Object.assign(rec, { ms: Date.now() - t0, retries: stats.retries, tokens: [r.inputTokens, r.outputTokens], raw: JSON.stringify(r.json).slice(0, 8000) })]) });
+      }
       const used = new Set();
       const ok = (i) => Number.isInteger(i) && i >= 0 && i < chunk.length && !used.has(i);
       const res = r.json || {};
@@ -292,7 +319,9 @@ async function analyzeQuestion(id) {
   const q = db.prepare('SELECT * FROM bq_questions WHERE id = ?').get(id);
   if (!q || analyzing.has(id)) return;
   analyzing.add(id);
-  const fail = (msg) => db.prepare("UPDATE bq_questions SET status = 'error', ai_error = ?, updated_at = ? WHERE id = ?").run(String(msg).slice(0, 500), now(), id);
+  const dg = { at: now() };
+  const saveDiag = () => { try { db.prepare('UPDATE bq_questions SET ai_diag = ? WHERE id = ?').run(JSON.stringify(dg), id); } catch (e) { /* 忽略 */ } };
+  const fail = (msg) => { dg.error = String(msg).slice(0, 500); saveDiag(); return db.prepare("UPDATE bq_questions SET status = 'error', ai_error = ?, updated_at = ? WHERE id = ?").run(String(msg).slice(0, 500), now(), id); };
   try {
     db.prepare("UPDATE bq_questions SET status = 'analyzing', ai_error = '' WHERE id = ?").run(id);
     const bank = db.prepare('SELECT * FROM bq_banks WHERE id = ?').get(q.bank_id);
@@ -313,14 +342,23 @@ async function analyzeQuestion(id) {
     extraFiles(id, 'rubric').forEach((fid, i) => pdfs.push({ label: `Scoring guideline (continued ${i + 1})`, buf: rd(fid) }));
     const user = `<hints>\nfile name: ${q.source_name}\nyear hint: ${q.year || 'unknown'}\nnumber hint: ${q.number || 'unknown'}\ntype hint: ${q.qtype}\n</hints>\n\n<knowledge_point_list>\n${vocab.join('\n')}\n</knowledge_point_list>`;
     let r;
+    const stats = { retries: 0 }, t0 = Date.now();
+    dg.sent = pdfs.map((p) => ({ label: p.label, bytes: p.buf.length }));
+    dg.answerKeyFromJob = !q.rubric_file_id && !!rubricId;
     try {
-      r = await withRetry(() => ai.askJsonPdf(cfg, { system: ANALYZE_SYSTEM(bank.subject || bank.name), user, pdfs, schema: ANALYZE_SCHEMA, maxTokens: 2000 }));
-    } catch (e) { return fail(e instanceof ai.AiError ? e.message : 'AI 分析出错了，请稍后重试。'); }
+      r = await withRetry(() => ai.askJsonPdf(cfg, { system: ANALYZE_SYSTEM(bank.subject || bank.name), user, pdfs, schema: ANALYZE_SCHEMA, maxTokens: 2000 }), stats);
+    } catch (e) {
+      dg.ms = Date.now() - t0; dg.retries = stats.retries; dg.errorCode = e && e.code; if (e && e.rawText) dg.raw = e.rawText;
+      return fail(e instanceof ai.AiError ? e.message : 'AI 分析出错了，请稍后重试。');
+    }
     const j = r.json || {};
+    Object.assign(dg, { ms: Date.now() - t0, retries: stats.retries, provider: r.provider, model: r.model, mode: r.mode, textChars: r.textChars, tokens: [r.inputTokens, r.outputTokens], raw: r.rawText, aiTags: Array.isArray(j.tags) ? j.tags.slice(0, 20) : [] });
     const qtype = j.type === 'mcq' ? 'mcq' : j.type === 'frq' ? 'frq' : q.qtype;
     const year = q.year || (Number.isInteger(j.year) && j.year >= 1990 && j.year <= 2100 ? j.year : null);
     const number = q.number || (typeof j.number === 'string' ? j.number.trim().slice(0, 20) : '');
     const tags = matchTags(Array.isArray(j.tags) ? j.tags : [], vocab);
+    dg.droppedTags = dg.aiTags.filter((g) => !matchTags([g], vocab).length);
+    saveDiag();
     const aiParts = Number.isInteger(j.part_count) && j.part_count >= 1 && j.part_count <= 30 ? j.part_count : 1;
     const parts = q.parts_checked ? (q.part_count || 1) : aiParts;   // 管理员核对过（或合并出来的）小问数量不被 AI 覆盖
     let answer = '', source = '';

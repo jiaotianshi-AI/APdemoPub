@@ -154,6 +154,8 @@
     }
   }
   function pollJob() {
+    $("diag-link").hidden = $("diag-note").hidden = !state.bank;
+    if (state.bank) $("diag-link").href = "/api/admin/bank/banks/" + state.bank + "/diagnostics";
     if (!state.bank) { drawJob(null); return Promise.resolve(null); }
     return api("GET", "/api/admin/bank/banks/" + state.bank + "/job").then(function (d) {
       drawJob(d.job);

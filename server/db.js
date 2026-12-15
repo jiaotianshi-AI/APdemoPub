@@ -477,6 +477,11 @@ CREATE INDEX IF NOT EXISTS idx_bq_qf_q ON bq_question_files (question_id);
 CREATE INDEX IF NOT EXISTS idx_bq_qf_f ON bq_question_files (file_id);
 `);
 if (startVersion < 14) db.exec('PRAGMA user_version = 14');
+// 15 = 诊断信息：每次导入和每道题 AI 分析的过程记录（供管理员下载诊断报告）
+for (const [tbl, col] of [['bq_jobs', 'diag'], ['bq_questions', 'ai_diag']]) {
+  if (!db.prepare(`PRAGMA table_info(${tbl})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${tbl} ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+}
+if (startVersion < 15) db.exec('PRAGMA user_version = 15');
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 
 // 事务辅助：fn 抛异常则回滚

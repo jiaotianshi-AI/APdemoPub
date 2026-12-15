@@ -8,6 +8,7 @@ const config = require('./config');
 const files = require('./files');
 const zip = require('./zip');
 const bank = require('./bank');
+const daily = require('./daily');
 const { httpError, readJson, sendJson } = require('./http');
 const { dateToIso, isoToWall } = require('./timeutil');
 
@@ -319,6 +320,82 @@ function sendBankFile(req, res, fileId) {
   files.sendPdf(req, res, f);
 }
 
+/* ---------- 诊断报告（给管理员下载、发给开发者排查：不含 PDF 内容原文和密钥） ---------- */
+const DIAG_MAX_BYTES = 3 * 1024 * 1024;
+const jparse = (s) => { try { return JSON.parse(s) || {}; } catch (e) { return {}; } };
+function diagnostics(res, ctx, bankId) {
+  const b = bankRow(bankId);
+  const job = db.prepare('SELECT * FROM bq_jobs WHERE bank_id = ? ORDER BY id DESC LIMIT 1').get(bankId);
+  const cfg = daily.aiConfig();
+  const out = [];
+  const P = (s) => out.push(s === undefined ? '' : s);
+  const FENCE = '`'.repeat(3);
+  const code = (s) => FENCE + '\n' + String(s).split(FENCE).join('~~~') + '\n' + FENCE;
+  P('# 题库诊断报告');
+  P(`- 生成时间：${new Date().toISOString()}`);
+  P(`- 题库：#${b.id} ${b.name}（科目：${b.subject || '未填'}，知识点词表 ${bank.parseArr(b.tags).length} 条）`);
+  P(`- AI：${cfg ? `${cfg.provider} / ${cfg.model}` : '未配置'}`);
+  P(`- 题目总数：${db.prepare('SELECT COUNT(*) AS n FROM bq_questions WHERE bank_id = ?').get(bankId).n}`);
+  P();
+  if (!job) {
+    P('这个题库还没有导入过 zip。');
+  } else {
+    const dg = jparse(job.diag);
+    P(`## 最近一次导入 #${job.id}`);
+    P(`- 来源文件：${job.source_name}　状态：${job.status}　创建：${job.created_at}　结束：${job.finished_at || '—'}`);
+    P(`- 说明：${job.message || '（无）'}`);
+    if (dg.ai) P(`- 实际使用：${dg.ai.provider} / ${dg.ai.model}`);
+    P();
+    if (dg.extract) {
+      const e = dg.extract;
+      P('### 解压');
+      P(`- PDF ${e.pdfs} 个，里层压缩包 ${e.innerZips} 个，跳过 ${e.skipped} 个，压缩包条目 ${e.entries} 个，解压后总大小 ${e.uncompressedBytes} 字节，用时 ${e.ms} 毫秒`);
+      for (const s of e.skippedFiles || []) P(`  - 跳过：${s.name}（${s.reason}）`);
+      P();
+    }
+    if ((dg.organize || []).length) {
+      P('### AI 整理（把文件分成题目 / 评分标准 / 答案表）');
+      for (const o of dg.organize) {
+        P(`#### 第 ${o.chunk} 批：${o.files} 个文件，${o.emptySnippets} 个没读到文字，用时 ${o.ms} 毫秒，重试 ${o.retries || 0} 次${o.tokens ? `，token ${o.tokens[0] || '?'}/${o.tokens[1] || '?'}` : ''}${o.error ? `\n- 出错：${o.error}` : ''}`);
+        P('发给 AI 的清单：');
+        P(code((o.lines || []).join('\n')));
+        if (o.raw) { P('AI 返回：'); P(code(o.raw)); }
+      }
+      P();
+    }
+    const roles = db.prepare('SELECT name, role, year FROM bq_job_files WHERE job_id = ?').all(job.id).sort((x, y) => bank.naturalSort(x.name, y.name));
+    P(`### 文件角色（${roles.length} 个）`);
+    P(code(roles.map((x) => `${x.role || '—'}\t${x.year || ''}\t${x.name}`).join('\n')));
+    P();
+    const qs = db.prepare('SELECT * FROM bq_questions WHERE job_id = ? ORDER BY year, CAST(number AS INTEGER), number, id').all(job.id);
+    P(`## 这次导入的题目（${qs.length} 道）`);
+    const names = new Map(db.prepare('SELECT file_id, name FROM bq_job_files WHERE job_id = ?').all(job.id).map((x) => [x.file_id, x.name]));
+    let size = Buffer.byteLength(out.join('\n'));
+    for (let i = 0; i < qs.length; i++) {
+      if (size > DIAG_MAX_BYTES) { P(`（报告太长，其余 ${qs.length - i} 道题已省略）`); break; }
+      const q = qs[i], start = out.length;
+      const v = bank.questionView(q), d = jparse(q.ai_diag);
+      P(`### #${q.id}　${v.year || '?'} 第 ${v.number || '?'} 题　${v.type === 'mcq' ? '选择题' : 'FRQ'}`);
+      P(`- 文件：${names.get(q.question_file_id) || q.source_name}　评分标准/答案表：${q.rubric_file_id ? names.get(q.rubric_file_id) || '有' : '无'}${v.extraQuestionFileIds.length ? `　合并的其他 PDF：${v.extraQuestionFileIds.length} 个` : ''}`);
+      P(`- 状态：${v.status}${v.error ? `（${v.error}）` : ''}　标记：${v.flags.join('、') || '无'}`);
+      P(`- 结果：知识点 ${JSON.stringify(v.tags)}　答案 ${v.type === 'mcq' ? JSON.stringify(v.answers) + `（来源 ${v.answerSource || '—'}）` : '—'}　小问 ${v.partCount}　满分 ${v.maxScore || '—'}`);
+      if (d.at) {
+        P(`- AI 分析：${d.provider || ''} ${d.model || ''}　方式 ${d.mode || '—'}${d.textChars && d.textChars.length ? `（提取文字字数 ${d.textChars.join('/')}）` : ''}　用时 ${d.ms === undefined ? '?' : d.ms} 毫秒　重试 ${d.retries || 0} 次${d.tokens ? `　token ${d.tokens[0] || '?'}/${d.tokens[1] || '?'}` : ''}`);
+        P(`- 发给 AI 的 PDF：${(d.sent || []).map((x) => `${x.label} ${x.bytes}B`).join('；') || '—'}${d.answerKeyFromJob ? '（评分标准来自同年答案表）' : ''}`);
+        if (d.aiTags) P(`- AI 给的知识点：${JSON.stringify(d.aiTags)}${d.droppedTags && d.droppedTags.length ? `　不在词表里被丢弃：${JSON.stringify(d.droppedTags)}` : ''}`);
+        if (d.error) P(`- 错误：${d.errorCode || ''} ${d.error}`);
+        if (d.raw) { P('- AI 原始返回：'); P(code(d.raw)); }
+      } else P('- AI 分析：还没有记录');
+      P();
+      size += Buffer.byteLength(out.slice(start).join('\n'));
+    }
+  }
+  audit(ctx.account.username, 'bank_diagnostics', b.name, job ? `job #${job.id}` : '');
+  const body = out.join('\n') + '\n';
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Content-Disposition': `attachment; filename="focusgo-bank-diagnostics-${b.id}.txt"`, 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+
 /* ---------- 使用记录 ---------- */
 function addDays(day, n) { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function logFilters(url, tz) {
@@ -388,6 +465,8 @@ module.exports = async function adminBankApi(req, res, pathname, ctx) {
     if (m[2] === 'questions' && M === 'GET') return listQuestions(res, id, url);
     if (m[2] === 'questions' && M === 'POST') return addQuestion(req, res, ctx, id);
   }
+  m = /^\/api\/admin\/bank\/banks\/(\d+)\/diagnostics$/.exec(pathname);
+  if (m && M === 'GET') return diagnostics(res, ctx, Number(m[1]));
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/merge$/.exec(pathname);
   if (m && M === 'POST') return mergeQuestions(req, res, ctx, Number(m[1]));
   m = /^\/api\/admin\/bank\/questions\/(\d+)(?:\/(reanalyze|rubric))?$/.exec(pathname);

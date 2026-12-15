@@ -393,7 +393,8 @@ async function askJsonPdf(cfg, { system, user, pdfs, schema, maxTokens }) {
   if (total > MAX_TOTAL_BYTES) throw new AiError('AI_TOO_LARGE', 'PDF 文件加起来太大，AI 服务无法处理（总共不能超过约 24MB）。', 413);
   const textMode = system + '\n\nReply with ONLY one JSON object (no other text) that matches this JSON schema:\n' + JSON.stringify(schema);
   const limit = maxTokens || 4000;
-  let text, model, usage;
+  let text, model, usage, mode = 'native-pdf';
+  const textChars = [];
   if (r.p.kind === 'anthropic') {
     const parts = [];
     for (const p of list) parts.push({ type: 'text', text: `【${p.label}（PDF）】` }, pdfPart(p.buf));
@@ -412,6 +413,7 @@ async function askJsonPdf(cfg, { system, user, pdfs, schema, maxTokens }) {
     try {
       let content;
       if (r.pdfFiles) {
+        mode = 'provider-files';
         content = [];
         for (const p of list) { const id = await deepseekUpload(r, cfg.apiKey, p.buf, 'file.pdf'); uploaded.push(id); content.push({ type: 'text', text: `【${p.label}（PDF）】` }, { type: 'file', file_id: id }); }
         content.push({ type: 'text', text: user });
@@ -420,8 +422,9 @@ async function askJsonPdf(cfg, { system, user, pdfs, schema, maxTokens }) {
         for (const p of list) content.push({ type: 'text', text: `【${p.label}（PDF）】` }, { type: 'file', file: { filename: 'file.pdf', file_data: 'data:application/pdf;base64,' + p.buf.toString('base64') } });
         content.push({ type: 'text', text: user });
       } else {
+        mode = 'text-extract';
         let s = '';
-        for (const p of list) s += `【${p.label}（PDF 里的文字）】\n<document>\n${await extractPdfText(p.buf, p.label + ' PDF')}\n</document>\n\n`;
+        for (const p of list) { const tx = await extractPdfText(p.buf, p.label + ' PDF'); textChars.push(tx.length); s += `【${p.label}（PDF 里的文字）】\n<document>\n${tx}\n</document>\n\n`; }
         content = s + user;
       }
       const wantSchema = r.p.json === 'schema';
@@ -434,7 +437,9 @@ async function askJsonPdf(cfg, { system, user, pdfs, schema, maxTokens }) {
       text = openaiText(data); model = data.model; usage = { i: data.usage && data.usage.prompt_tokens, o: data.usage && data.usage.completion_tokens };
     } finally { if (uploaded.length) await deepseekDelete(r, cfg.apiKey, uploaded); }
   }
-  return { json: extractJson(text), model: model || cfg.model, provider: r.p.id, inputTokens: usage.i, outputTokens: usage.o };
+  let json;
+  try { json = extractJson(text); } catch (e) { if (e && typeof e === 'object') e.rawText = String(text || '').slice(0, 3000); throw e; }
+  return { json, model: model || cfg.model, provider: r.p.id, inputTokens: usage.i, outputTokens: usage.o, mode, textChars, rawText: String(text || '').slice(0, 3000) };
 }
 
 module.exports = { askJson, askJsonPdf, AiError, PROVIDERS, GRADE_SCHEMA, validateBaseUrl, resolve, test, grade, extractPdfText };

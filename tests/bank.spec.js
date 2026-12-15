@@ -482,3 +482,20 @@ test("页面：题组——编辑小问数量和每个小问的答案；勾选�
   expect(axe.violations.map((v) => v.id + ": " + v.nodes.map((n) => n.html.slice(0, 80)).join(" | "))).toEqual([]);
   await admin.dispose();
 });
+
+test("诊断报告：只有管理员能下载；没导入过时有说明；内容不含密钥", async ({ playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  const b = await makeBank(admin);
+  const r = await admin.get(`/api/admin/bank/banks/${b.id}/diagnostics`);
+  expect(r.status()).toBe(200);
+  expect(r.headers()["content-type"]).toContain("text/plain");
+  expect(r.headers()["content-disposition"]).toContain("attachment");
+  const text = await r.text();
+  expect(text).toContain("题库诊断报告");
+  expect(text).toContain("还没有导入过");
+  expect((await admin.get("/api/admin/bank/banks/999999/diagnostics")).status()).toBe(404);
+  expect((await playwright.request.newContext({ baseURL, storageState: ANON }).then((c) => c.get(`/api/admin/bank/banks/${b.id}/diagnostics`))).status()).toBe(401);
+  const stu = await makeUser("student", "bkdg", "AP Biology");
+  expect((await (await loginCtx(playwright, baseURL, stu.username)).get(`/api/admin/bank/banks/${b.id}/diagnostics`)).status()).toBe(403);
+  await admin.dispose();
+});
