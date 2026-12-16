@@ -9,6 +9,7 @@ const files = require('./files');
 const zip = require('./zip');
 const bank = require('./bank');
 const daily = require('./daily');
+const analysis = require('./bank-analysis');
 const { httpError, readJson, sendJson } = require('./http');
 const { dateToIso, isoToWall } = require('./timeutil');
 
@@ -396,6 +397,20 @@ function diagnostics(res, ctx, bankId) {
   res.end(body);
 }
 
+/* ---------- 知识点分析 ---------- */
+function analysisJson(res, bankId) {
+  const s = analysis.compute(bankRow(bankId));
+  delete s.questions;           // 页面不需要逐题列表（太大）
+  sendJson(res, 200, { analysis: s });
+}
+function analysisExport(res, ctx, bankId) {
+  const b = bankRow(bankId);
+  const body = analysis.report(analysis.compute(b));
+  audit(ctx.account.username, 'bank_analysis_export', b.name, '');
+  res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Content-Disposition': `attachment; filename="focusgo-bank-analysis-${b.id}.txt"`, 'Cache-Control': 'no-store' });
+  res.end(body);
+}
+
 /* ---------- 使用记录 ---------- */
 function addDays(day, n) { const d = new Date(day + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function logFilters(url, tz) {
@@ -467,6 +482,8 @@ module.exports = async function adminBankApi(req, res, pathname, ctx) {
   }
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/diagnostics$/.exec(pathname);
   if (m && M === 'GET') return diagnostics(res, ctx, Number(m[1]));
+  m = /^\/api\/admin\/bank\/banks\/(\d+)\/analysis(\/export)?$/.exec(pathname);
+  if (m && M === 'GET') return m[2] ? analysisExport(res, ctx, Number(m[1])) : analysisJson(res, Number(m[1]));
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/merge$/.exec(pathname);
   if (m && M === 'POST') return mergeQuestions(req, res, ctx, Number(m[1]));
   m = /^\/api\/admin\/bank\/questions\/(\d+)(?:\/(reanalyze|rubric))?$/.exec(pathname);

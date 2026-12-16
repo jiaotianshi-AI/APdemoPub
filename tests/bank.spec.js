@@ -499,3 +499,59 @@ test("诊断报告：只有管理员能下载；没导入过时有说明；内�
   expect((await (await loginCtx(playwright, baseURL, stu.username)).get(`/api/admin/bank/banks/${b.id}/diagnostics`)).status()).toBe(403);
   await admin.dispose();
 });
+
+test("知识点分析：统计（覆盖、单元、年度、组合、没有题的知识点、可疑标签）与导出；只算已完成且启用的题；页面显示并能点进题目", async ({ page, playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  const b = await makeBank(admin, { tags: ["1.1 Water", "3.2 Enzymes", "3.3 Inhibition", "4.3 Signal Transduction", "6.4 Translation", "0.1 Practice"] });
+  const mk = (o, tags) => { const q = seedQuestion(b.id, Object.assign({ tags }, o)); return q; };
+  mk({ year: 2019, number: "1", qtype: "frq" }, ["3.2 Enzymes", "3.3 Inhibition"]);
+  mk({ year: 2019, number: "2", qtype: "frq" }, ["3.2 Enzymes", "4.3 Signal Transduction"]);
+  mk({ year: 2020, number: "5", qtype: "mcq" }, ["3.2 Enzymes"]);
+  mk({ year: 2020, number: "6", qtype: "mcq" }, ["1.1 Water", "3.2 Enzymes", "4.3 Signal Transduction", "6.4 Translation"]);   // 用满 4 个、跨 4 个单元
+  mk({ year: 2020, number: "7", qtype: "mcq" }, []);                                                                           // 没有知识点
+  mk({ year: 2021, number: "1", qtype: "frq", status: "error" }, ["6.4 Translation"]);                                         // 分析失败：不参与统计
+  const off = mk({ year: 2021, number: "2", qtype: "frq" }, ["6.4 Translation"]);
+  db.prepare("UPDATE bq_questions SET enabled = 0 WHERE id = ?").run(off.id);                                                    // 停用：不参与统计
+  const r = await admin.get(`/api/admin/bank/banks/${b.id}/analysis`);
+  expect(r.status()).toBe(200);
+  const a = (await r.json()).analysis;
+  expect(a.questions).toBeUndefined();
+  expect([a.totals.all, a.totals.counted, a.totals.mcq, a.totals.frq, a.totals.tagged, a.totals.tagUses]).toEqual([7, 5, 3, 2, 4, 9]);
+  const t = (n) => a.tags.find((x) => x.tag === n);
+  expect([t("3.2 Enzymes").total, t("3.2 Enzymes").mcq, t("3.2 Enzymes").frq, t("3.2 Enzymes").years]).toEqual([4, 2, 2, [2019, 2020]]);
+  expect(t("6.4 Translation").total).toBe(1);                     // 失败和停用的题不算
+  expect(a.uncovered).toEqual(["0.1 Practice"]);
+  expect(a.coveredTags).toBe(5);
+  expect(a.top[0]).toMatchObject({ tag: "3.2 Enzymes", total: 4 });
+  expect(a.topPairs[0].count).toBe(2);                             // 3.2 与 4.3 一起出现 2 次
+  expect(a.units.find((u) => u.unit === "3")).toMatchObject({ tags: 2, covered: 2, questions: 4 });
+  expect(a.years.map((y) => [y.year, y.questions])).toEqual([[2020, 3], [2019, 2]]);
+  expect(a.suspicious.map((s) => s.why.join())).toEqual(expect.arrayContaining(["没有知识点", "知识点用满了 4 个,跨 4 个单元"]));
+  expect(a.check).toMatchObject({ error: 1, disabled: 1, noTags: 0 });
+  // 导出文本
+  const ex = await admin.get(`/api/admin/bank/banks/${b.id}/analysis/export`);
+  expect(ex.headers()["content-disposition"]).toContain("attachment");
+  const text = await ex.text();
+  for (const s of ["题库知识点分析报告", "## 按单元", "## 没有题的知识点（1 个", "- 0.1 Practice", "可能需要核对标签的题", "全部题目（7 道）"]) expect(text).toContain(s);
+  // 权限
+  expect((await admin.get("/api/admin/bank/banks/999999/analysis")).status()).toBe(404);
+  const stu = await makeUser("student", "bkan", "AP Biology");
+  expect((await (await loginCtx(playwright, baseURL, stu.username)).get(`/api/admin/bank/banks/${b.id}/analysis`)).status()).toBe(403);
+  // 页面
+  await page.addInitScript((id) => { try { localStorage.setItem("bankSel", String(id)); } catch (e) { /* 忽略 */ } }, b.id);
+  await loginPage(page, "e2e_admin");
+  await page.goto("/admin/bank");
+  await page.getByRole("button", { name: "知识点分析" }).click();
+  await expect(page.locator(".an-card").first()).toBeVisible();
+  await expect(page.locator("#an-body")).toContainText("没有题的知识点（1 个");
+  await expect(page.locator("#an-export")).toHaveAttribute("href", `/api/admin/bank/banks/${b.id}/analysis/export`);
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.map((v) => v.id + ": " + v.nodes.map((n) => n.html.slice(0, 80)).join(" | "))).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.locator("#an-body .link-btn", { hasText: "3.2 Enzymes" }).first().click();
+  await expect(page.locator("#q-list .q-card")).toHaveCount(4);   // 带着知识点筛选回到题目列表（停用/失败的不含该知识点）
+  await expect(page.locator("#f-tag")).toHaveValue("3.2 Enzymes");
+  await admin.dispose();
+});

@@ -45,6 +45,7 @@
     <div class="tabs" role="group" aria-label="题库功能" id="main-tabs">
       <button type="button" class="tab" data-tab="questions" aria-pressed="true">题目</button>
       <button type="button" class="tab" data-tab="import" aria-pressed="false">导入</button>
+      <button type="button" class="tab" data-tab="analysis" aria-pressed="false">知识点分析</button>
       <button type="button" class="tab" data-tab="log" aria-pressed="false">使用记录</button>
     </div>
 
@@ -84,6 +85,15 @@
       <p id="q-summary" class="status" role="status"></p>
       <ul class="q-cards" id="q-list"></ul>
       <div class="more-row"><button type="button" class="btn" id="q-more" hidden>加载更多</button></div>
+    </section>
+
+    <!-- 知识点分析 -->
+    <section id="tab-analysis" class="panel-block" hidden aria-labelledby="an-title">
+      <h2 id="an-title">知识点分析</h2>
+      <p class="muted">只统计“已分析完成且启用”的题。一道题可以有多个知识点，所以知识点出现次数比题数多。数字由程序统计，不经过 AI。</p>
+      <div class="actions-row"><a class="btn" id="an-export" href="#" download>下载分析报告</a></div>
+      <p id="an-msg" class="status" role="status"></p>
+      <div id="an-body"></div>
     </section>
 
     <!-- 使用记录 -->

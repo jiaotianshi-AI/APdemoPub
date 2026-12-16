@@ -99,7 +99,7 @@
   /* ---------- 标签页 ---------- */
   function showTab(t) {
     state.tab = t;
-    ["questions", "import", "log"].forEach(function (k) { $("tab-" + k).hidden = k !== t; });
+    ["questions", "import", "analysis", "log"].forEach(function (k) { $("tab-" + k).hidden = k !== t; });
     Array.prototype.forEach.call($("main-tabs").querySelectorAll(".tab"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-tab") === t ? "true" : "false"); });
     refreshAll();
   }
@@ -405,9 +405,62 @@
     window.location.href = "/api/admin/bank/log/export?" + lquery().toString();
   });
 
+  /* ---------- 知识点分析 ---------- */
+  function table(cols, rows) {
+    var t = el("table", "log-table"), th = el("thead"), tr = el("tr");
+    cols.forEach(function (c) { var h = el("th", "", c); h.scope = "col"; tr.appendChild(h); });
+    th.appendChild(tr); t.appendChild(th);
+    var tb = el("tbody");
+    rows.forEach(function (r) { var row = el("tr"); r.forEach(function (c) { if (c && c.nodeType) { var td = el("td"); td.appendChild(c); row.appendChild(td); } else row.appendChild(el("td", "", String(c))); }); tb.appendChild(row); });
+    t.appendChild(tb);
+    var w = el("div", "table-wrap"); w.appendChild(t); return w;
+  }
+  function tagLink(tag) {
+    var b = el("button", "link-btn", tag); b.type = "button";
+    b.addEventListener("click", function () { $("f-tag").value = tag; showTab("questions"); });
+    return b;
+  }
+  function section(title, node) { var s = el("section", "an-sec"); s.appendChild(el("h3", "sub", title)); s.appendChild(node); return s; }
+  function loadAnalysis() {
+    var body = $("an-body"); clear(body);
+    $("an-export").hidden = !state.bank;
+    if (!state.bank) { setMsg("an-msg", "请先选择或新建一个题库。"); return Promise.resolve(); }
+    $("an-export").href = "/api/admin/bank/banks/" + state.bank + "/analysis/export";
+    setMsg("an-msg", "正在统计…", true);
+    return api("GET", "/api/admin/bank/banks/" + state.bank + "/analysis").then(function (d) {
+      var a = d.analysis, t = a.totals, c = a.check;
+      setMsg("an-msg", "");
+      var cards = el("ul", "an-cards");
+      [["参与统计的题", t.counted + " / " + t.all], ["选择题 / FRQ", t.mcq + " / " + t.frq], ["题组（小问共）", t.groups + "（" + t.parts + "）"], ["平均每题知识点", String(t.avgTags)],
+        ["词表覆盖", a.coveredTags + " / " + a.bank.vocab], ["没有题的知识点", String(a.uncovered.length)]].forEach(function (x) {
+        var li = el("li", "an-card"); li.appendChild(el("span", "an-num", x[1])); li.appendChild(el("span", "an-lab", x[0])); cards.appendChild(li);
+      });
+      body.appendChild(cards);
+      var warns = [["没有知识点", c.noTags], ["答案是 AI 判断的", c.answerByAi], ["缺答案", c.noAnswer], ["题组待核对", c.groupCheck], ["没有评分标准", c.noRubric], ["分析失败", c.error], ["分析中", c.pending], ["已停用", c.disabled]].filter(function (x) { return x[1]; });
+      if (warns.length) { var w = el("div", "q-flags"); warns.forEach(function (x) { w.appendChild(el("span", "chip warn", x[0] + " " + x[1])); }); body.appendChild(section("待核对", w)); }
+      if (!t.counted) { body.appendChild(el("p", "muted", "还没有已分析完成的题，先去“导入”标签上传题目。")); return; }
+      body.appendChild(section("按单元", table(["单元", "知识点数", "有题的知识点", "题数", "知识点出现次数", "占比"], a.units.map(function (u) { return [u.name, u.tags, u.covered, u.questions, u.uses, u.share + "%"]; }))));
+      body.appendChild(section("出现最多的知识点（前 10）", table(["知识点", "次数", "占比"], a.top.map(function (x) { return [tagLink(x.tag), x.total, x.share + "%"]; }))));
+      if (a.topPairs.length) body.appendChild(section("经常一起出现的知识点", table(["知识点组合", "题数"], a.topPairs.map(function (x) { return [x.tags.join("  +  "), x.count]; }))));
+      body.appendChild(section("按年度", table(["年度", "题数", "选择题", "FRQ", "涉及知识点数"], a.years.map(function (y) { return [y.year || "年度未知", y.questions, y.mcq, y.frq, y.tags]; }))));
+      var ul = el("ul", "an-list");
+      a.uncovered.forEach(function (x) { ul.appendChild(el("li", "", x)); });
+      body.appendChild(section("没有题的知识点（" + a.uncovered.length + " 个，需要追加题目）", a.uncovered.length ? ul : el("p", "muted", "没有，词表里的知识点都有题。")));
+      var det = el("details", "an-det"); det.appendChild(el("summary", "", "每个知识点的题数（" + a.tags.length + " 个）"));
+      det.appendChild(table(["知识点", "题数", "选择题", "FRQ", "年度"], a.tags.map(function (x) { return [x.total ? tagLink(x.tag) : x.tag, x.total, x.mcq, x.frq, x.years.join(", ") || "—"]; })));
+      body.appendChild(det);
+      if (a.suspicious.length) {
+        var d2 = el("details", "an-det"); d2.appendChild(el("summary", "", "可能需要核对标签的题（" + a.suspicious.length + " 道）"));
+        d2.appendChild(table(["编号", "年度 / 题号", "原因", "知识点"], a.suspicious.slice(0, 100).map(function (q) { return ["#" + q.id, (q.year || "?") + " / " + (q.number || "?"), q.why.join("、"), q.tags.join(" / ") || "—"]; })));
+        body.appendChild(d2);
+      }
+    }).catch(function (e) { setMsg("an-msg", e.message); });
+  }
+
   function refreshAll() {
     if (state.tab === "questions") loadQuestions(true);
     if (state.tab === "import") pollJob();
+    if (state.tab === "analysis") loadAnalysis();
     if (state.tab === "log") loadLog(true);
     if (curBank() && curBank().counts.open > 0) startPolling();
   }
