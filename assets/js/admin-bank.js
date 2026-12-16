@@ -1,7 +1,7 @@
 /* 后台：题库。所有文字都用 textContent 显示。 */
 (function () {
   "use strict";
-  var FLAGS = { no_tags: "没有知识点", no_year: "缺年度", no_number: "缺题号", no_answer: "缺答案", answer_by_ai: "答案是 AI 判断的", no_rubric: "没有评分标准", group_check: "题组：请核对小问数量" };
+  var FLAGS = { no_tags: "没有知识点", no_year: "缺年度", no_number: "缺题号", no_answer: "缺答案", answer_by_ai: "答案是 AI 判断的", no_rubric: "没有评分标准", no_max_score: "缺满分", group_check: "题组：请核对小问数量" };
   var STATUS = { pending: "等待分析", analyzing: "分析中", done: "", error: "分析失败" };
   var JOB = { queued: "排队中", extracting: "正在解压", organizing: "AI 正在整理文件（配对题目和评分标准）", analyzing: "AI 正在逐题分析", done: "已完成", error: "失败" };
   var PAGE = 50;
@@ -436,7 +436,7 @@
         var li = el("li", "an-card"); li.appendChild(el("span", "an-num", x[1])); li.appendChild(el("span", "an-lab", x[0])); cards.appendChild(li);
       });
       body.appendChild(cards);
-      var warns = [["没有知识点", c.noTags], ["答案是 AI 判断的", c.answerByAi], ["缺答案", c.noAnswer], ["题组待核对", c.groupCheck], ["没有评分标准", c.noRubric], ["分析失败", c.error], ["分析中", c.pending], ["已停用", c.disabled]].filter(function (x) { return x[1]; });
+      var warns = [["没有知识点", c.noTags], ["答案是 AI 判断的", c.answerByAi], ["缺答案", c.noAnswer], ["题组待核对", c.groupCheck], ["没有评分标准", c.noRubric], ["缺满分", c.noMax], ["分析失败", c.error], ["分析中", c.pending], ["已停用", c.disabled]].filter(function (x) { return x[1]; });
       if (warns.length) { var w = el("div", "q-flags"); warns.forEach(function (x) { w.appendChild(el("span", "chip warn", x[0] + " " + x[1])); }); body.appendChild(section("待核对", w)); }
       if (!t.counted) { body.appendChild(el("p", "muted", "还没有已分析完成的题，先去“导入”标签上传题目。")); return; }
       body.appendChild(section("按单元", table(["单元", "知识点数", "有题的知识点", "题数", "知识点出现次数", "占比"], a.units.map(function (u) { return [u.name, u.tags, u.covered, u.questions, u.uses, u.share + "%"]; }))));

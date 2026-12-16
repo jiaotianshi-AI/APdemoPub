@@ -98,6 +98,28 @@ function jobDiag(jobId, patch) {
   } catch (e) { /* 诊断失败不影响导入 */ }
 }
 
+// 文件名里的题号范围，如 MC-Q04-Q08.pdf → {a: 4, b: 8}（一个 PDF 里有连续几道题）
+function rangeFromName(name) {
+  const base = String(name).split('/').pop().replace(/\.pdf$/i, '');
+  const m = /(?:^|[^0-9])(\d{1,3})\s*[-–_]\s*(?:Q|q)?(\d{1,3})(?!\d)/.exec(base.replace(/Q(?=\d)/gi, ''));
+  if (!m) return null;
+  const a = Number(m[1]), b = Number(m[2]);
+  return b > a && b - a < 30 ? { a, b } : null;
+}
+
+// 答案表的文字里读出“1-5 ADDDC 6-10 AACCC …”这类写法 → Map(题号 → 选项)；读不出来就返回空表
+function parseAnswerKey(text) {
+  const map = new Map();
+  const re = /(\d{1,3})\s*[-–—]\s*(\d{1,3})\s+([A-E](?:\s?[A-E])*)/g;
+  let m;
+  while ((m = re.exec(String(text)))) {
+    const a = Number(m[1]), b = Number(m[2]), letters = m[3].replace(/\s+/g, '');
+    if (b > a && letters.length === b - a + 1) for (let i = 0; i < letters.length; i++) map.set(a + i, letters[i]);
+  }
+  if (!map.size) { const re2 = /(?:^|\s)(\d{1,3})\s*[.)]\s*([A-E])(?=\s|$)/g; while ((m = re2.exec(String(text)))) map.set(Number(m[1]), m[2]); }
+  return map;
+}
+
 function failJob(job, message) {
   db.prepare("UPDATE bq_jobs SET status = 'error', message = ?, finished_at = ? WHERE id = ?").run(String(message).slice(0, 500), now(), job.id);
   fs.unlink(zipPathFor(job.id), () => {});
@@ -178,7 +200,7 @@ const ORGANIZE_SCHEMA = {
         required: ['question_index', 'rubric_index', 'year', 'number', 'type'], additionalProperties: false
       }
     },
-    answer_keys: { type: 'array', items: { type: 'object', properties: { file_index: { type: 'integer' }, year: { type: 'integer' } }, required: ['file_index', 'year'], additionalProperties: false } },
+    answer_keys: { type: 'array', items: { type: 'object', properties: { file_index: { type: 'integer' }, year: { type: 'integer' }, for_type: { type: 'string', enum: ['mcq', 'frq', 'both'] } }, required: ['file_index', 'year', 'for_type'], additionalProperties: false } },
     ignored: { type: 'array', items: { type: 'integer' } }
   },
   required: ['questions', 'answer_keys', 'ignored'],
@@ -186,9 +208,9 @@ const ORGANIZE_SCHEMA = {
 };
 const ORGANIZE_SYSTEM = (subject) => `You organise the files of a zip archive of ${subject || 'AP'} exam practice questions. Each file is a PDF, shown with its path inside the zip and the beginning of its text.
 Decide the role of every file:
-- a single exam question (one question per PDF) -> goes in "questions";
+- an exam question -> goes in "questions". A PDF that holds several consecutive questions that belong together (for example a file named like "MC-Q04-Q08.pdf" or "Q9-10": a passage followed by several questions) is ONE entry in "questions", never ignored; write its number as a range such as "4-8";
 - the scoring guideline / rubric / sample answers of one question -> give its index as "rubric_index" of the question it belongs to (same year and number); use -1 when the question has no rubric in this list;
-- an answer-key table covering many multiple-choice questions of one year -> goes in "answer_keys" (year 0 if it covers all years or the year is unknown);
+- an answer key / answer sheet / scoring file that covers many questions of one year -> goes in "answer_keys" (year 0 if it covers all years or the year is unknown), with "for_type": "mcq" for a multiple-choice answer table, "frq" for free-response answers or scoring guidelines of the whole year (including handwritten answers), "both" if it covers both;
 - anything else (cover pages, whole exams containing many questions, notes) -> goes in "ignored".
 For each question give: "year" (4-digit exam year, 0 if unknown), "number" (the question number as written, e.g. "3" or "2a"; "" if unknown), "type" ("mcq" multiple choice, "frq" free response, "unknown" if you cannot tell).
 Use only what the file names and texts show; do not guess. Every index you use must be one of the indexes given. A file may appear in only one role. Reply in JSON.`;
@@ -254,13 +276,16 @@ async function organizeJob(job) {
         const f = chunk[q.question_index];
         setRole.run('question', null, f.id);
         const year = Number.isInteger(q.year) && q.year >= 1990 && q.year <= 2100 ? q.year : null;
-        const number = typeof q.number === 'string' ? q.number.trim().slice(0, 20) : '';
+        let number = typeof q.number === 'string' ? q.number.trim().slice(0, 20) : '';
+        const rg = rangeFromName(f.name);
+        if (rg && q.type !== 'frq' && !/\d\s*[-–]\s*\d/.test(number)) number = `${rg.a}-${rg.b}`;
         mkQ.run(job.bank_id, job.id, year, number, q.type === 'mcq' ? 'mcq' : 'frq', f.file_id, rubric ? rubric.file_id : null, f.name.split('/').pop().slice(0, 200), now(), now());
       }
       for (const k of Array.isArray(res.answer_keys) ? res.answer_keys : []) {
         if (!k || !ok(k.file_index)) continue;
         used.add(k.file_index);
         setRole.run('key', Number.isInteger(k.year) && k.year >= 1990 ? k.year : 0, chunk[k.file_index].id);
+        db.prepare('UPDATE bq_job_files SET key_for = ? WHERE id = ?').run(['mcq', 'frq', 'both'].includes(k.for_type) ? k.for_type : 'mcq', chunk[k.file_index].id);
       }
       for (let i = 0; i < chunk.length; i++) if (!used.has(i)) setRole.run('unmatched', null, chunk[i].id);
     }
@@ -282,7 +307,8 @@ function computeFlags(q) {
   if (q.qtype === 'mcq' && splitAnswers(q.answer_key, n).some((a) => !a)) flags.push('no_answer');
   if (q.qtype === 'mcq' && q.answer_source === 'ai') flags.push('answer_by_ai');
   if (q.qtype === 'frq' && !q.rubric_file_id) flags.push('no_rubric');
-  if (n > 1 && !q.parts_checked) flags.push('group_check');   // AI 认为是题组：请管理员核对小问数量
+  if (q.qtype === 'frq' && !q.max_score) flags.push('no_max_score');
+  if (q.qtype === 'mcq' && n > 1 && !q.parts_checked) flags.push('group_check');   // AI 认为是题组：请管理员核对小问数量
   return flags;
 }
 
@@ -307,7 +333,7 @@ const ANALYZE_SYSTEM = (subject) => `You catalogue one ${subject || 'AP'} exam q
 Return:
 - "type": "mcq" (multiple choice) or "frq" (free response).
 - "year": the 4-digit exam year (use the hint if the PDF does not say; 0 if unknown). "number": the question number (e.g. "3", "2a"; "" if unknown).
-- "tags": 1 to ${MAX_TAGS_PER_QUESTION} knowledge points that the question really tests, copied EXACTLY from the given list, most relevant first. Never invent a tag.
+- "tags": 1 to ${MAX_TAGS_PER_QUESTION} knowledge points that the question really tests, copied EXACTLY from the given list, most relevant first. Never invent a tag. Prefer content topics; use at most 2 science-practice tags (those starting with "0.") and only when they are central to the question. Do not pad the list: use fewer tags when fewer apply.
 - "part_count": how many separate sub-questions this PDF contains that belong together (a stimulus or passage followed by several consecutive multiple-choice questions, or a free-response question with parts (a), (b), (c)...). 1 when it is a single question. Do not split them: they stay one unit.
 - "answers": only when "type" is "mcq" and "part_count" is greater than 1: the correct option letter of each sub-question in order (exactly "part_count" letters, "" for one you cannot determine); otherwise [].
 - "answer": for a single multiple-choice question, the correct option letter (A-E). First look for it in the PDFs given (answer key, scoring guideline, or marked in the question). If it is not there, work it out yourself with your own knowledge and set "answer_found_in_pdf" to false. For free-response questions use "" and false.
@@ -332,7 +358,7 @@ async function analyzeQuestion(id) {
     const rd = (fid) => { const f = db.prepare('SELECT * FROM files WHERE id = ?').get(fid); return fs.readFileSync(files.pathFor(f.stored_name)); };
     let rubricId = q.rubric_file_id;
     if (!rubricId && q.job_id) { // 没有自己的评分标准：看看同一次导入里有没有同年的答案表
-      const keys = db.prepare("SELECT * FROM bq_job_files WHERE job_id = ? AND role = 'key'").all(q.job_id);
+      const keys = db.prepare("SELECT * FROM bq_job_files WHERE job_id = ? AND role = 'key' AND key_for IN (?, 'both')").all(q.job_id, q.qtype === 'frq' ? 'frq' : 'mcq');
       const k = keys.find((x) => q.year && x.year === q.year) || keys.find((x) => !x.year);
       if (k) rubricId = k.file_id;
     }
@@ -340,7 +366,8 @@ async function analyzeQuestion(id) {
     extraFiles(id, 'question').forEach((fid, i) => pdfs.push({ label: `Question (continued ${i + 1})`, buf: rd(fid) }));
     if (rubricId) pdfs.push({ label: 'Scoring guideline or answer key', buf: rd(rubricId) });
     extraFiles(id, 'rubric').forEach((fid, i) => pdfs.push({ label: `Scoring guideline (continued ${i + 1})`, buf: rd(fid) }));
-    const user = `<hints>\nfile name: ${q.source_name}\nyear hint: ${q.year || 'unknown'}\nnumber hint: ${q.number || 'unknown'}\ntype hint: ${q.qtype}\n</hints>\n\n<knowledge_point_list>\n${vocab.join('\n')}\n</knowledge_point_list>`;
+    const rg = q.qtype === 'mcq' || !q.qtype ? rangeFromName(q.source_name) : null;
+    const user = `<hints>\nfile name: ${q.source_name}\nyear hint: ${q.year || 'unknown'}\nnumber hint: ${q.number || 'unknown'}\ntype hint: ${q.qtype}${rg ? `\nsub-questions hint: the file name suggests ${rg.b - rg.a + 1} consecutive questions (${rg.a} to ${rg.b}) in this PDF` : ''}\n</hints>\n\n<knowledge_point_list>\n${vocab.join('\n')}\n</knowledge_point_list>`;
     let r;
     const stats = { retries: 0 }, t0 = Date.now();
     dg.sent = pdfs.map((p) => ({ label: p.label, bytes: p.buf.length }));
@@ -360,20 +387,47 @@ async function analyzeQuestion(id) {
     dg.droppedTags = dg.aiTags.filter((g) => !matchTags([g], vocab).length);
     saveDiag();
     const aiParts = Number.isInteger(j.part_count) && j.part_count >= 1 && j.part_count <= 30 ? j.part_count : 1;
-    const parts = q.parts_checked ? (q.part_count || 1) : aiParts;   // 管理员核对过（或合并出来的）小问数量不被 AI 覆盖
+    const numRange = /^\s*(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\s*$/.exec(number || '');
+    const startNo = numRange ? Number(numRange[1]) : null;
+    const rangeParts = qtype === 'mcq' ? (numRange && numRange[2] && Number(numRange[2]) > startNo && Number(numRange[2]) - startNo < 30 ? Number(numRange[2]) - startNo + 1 : rg ? rg.b - rg.a + 1 : null) : null;
+    const parts = q.parts_checked ? (q.part_count || 1) : (rangeParts || aiParts);   // 管理员核对过（或合并出来的）小问数量不被 AI 覆盖；文件名/题号里的范围优先于 AI
     let answer = '', source = '';
     if (qtype === 'mcq') {
       let list;
       if (parts > 1) list = (Array.isArray(j.answers) ? j.answers : []).slice(0, parts).map((x) => (String(x || '').trim().toUpperCase().match(/[A-E]/) || [''])[0]);
       else { const a = String(j.answer || '').trim().toUpperCase().match(/[A-E]/); list = [a ? a[0] : '']; }
       while (list.length < parts) list.push('');
-      if (list.some((x) => x)) { answer = parts > 1 ? list.join(',') : list[0]; source = j.answer_found_in_pdf === true ? 'pdf' : 'ai'; }
+      // 答案表里能直接读出文字（如 “1-5 ADDDC …”）时，以答案表为准，不靠 AI 的判断
+      let fromKey = 0;
+      if (rubricId && startNo !== null) {
+        let keyText = '';
+        try { keyText = await ai.extractPdfText(rd(rubricId), 'key'); } catch (e) { /* 扫描件读不出文字：交给 AI */ }
+        const km = parseAnswerKey(keyText);
+        dg.keyParsed = km.size;
+        const conflicts = [];
+        for (let i = 0; i < parts; i++) {
+          const k = km.get(startNo + i);
+          if (k) { if (list[i] && list[i] !== k) conflicts.push(`${startNo + i}: AI ${list[i]} / 答案表 ${k}`); list[i] = k; fromKey++; }
+        }
+        if (conflicts.length) dg.keyConflicts = conflicts;
+      }
+      if (list.some((x) => x)) {
+        answer = parts > 1 ? list.join(',') : list[0];
+        source = fromKey === parts || j.answer_found_in_pdf === true ? 'pdf' : 'ai';
+      }
     }
-    const flags = computeFlags({ tags, year, number, qtype, part_count: parts, parts_checked: q.parts_checked, answer_key: answer, answer_source: source, rubric_file_id: qtype === 'mcq' ? rubricId : q.rubric_file_id });
-    const maxScore = qtype === 'frq' && Number.isInteger(j.max_score) && j.max_score > 0 && j.max_score <= 100 ? j.max_score : null;
+    let maxScore = qtype === 'frq' && Number.isInteger(j.max_score) && j.max_score > 0 && j.max_score <= 100 ? j.max_score : null;
+    if (qtype === 'frq' && !maxScore && (q.rubric_file_id || rubricId)) {   // AI 没给满分：从评分标准文字里找 “9 points”
+      try {
+        const rt = await ai.extractPdfText(rd(q.rubric_file_id || rubricId), 'rubric');
+        const pm = /(\d{1,3})\s+points?\b/i.exec(rt.slice(0, 1500));
+        if (pm && Number(pm[1]) >= 1 && Number(pm[1]) <= 100) { maxScore = Number(pm[1]); dg.maxScoreFromText = true; }
+      } catch (e) { /* 读不出文字就留空 */ }
+    }
+    const flags = computeFlags({ tags, year, number, qtype, part_count: parts, parts_checked: q.parts_checked || (rangeParts ? 1 : 0), answer_key: answer, answer_source: source, rubric_file_id: qtype === 'mcq' ? rubricId : (q.rubric_file_id || rubricId), max_score: maxScore });
     db.prepare(`UPDATE bq_questions SET qtype = ?, year = ?, number = ?, tags = ?, answer_key = ?, answer_source = ?, max_score = ?, rubric_file_id = ?, part_count = ?,
       status = 'done', flags = ?, ai_error = '', updated_at = ? WHERE id = ?`)
-      .run(qtype, year, number, JSON.stringify(tags), answer, source, maxScore, qtype === 'mcq' ? rubricId : q.rubric_file_id, parts, JSON.stringify(flags), now(), id);
+      .run(qtype, year, number, JSON.stringify(tags), answer, source, maxScore, qtype === 'mcq' ? rubricId : (q.rubric_file_id || rubricId), parts, JSON.stringify(flags), now(), id);
   } catch (e) {
     fail('分析出错了：' + (e && e.message ? e.message : e));
   } finally { analyzing.delete(id); }
@@ -435,4 +489,4 @@ function reanalyze(id) {
   kick();
 }
 
-module.exports = { computeFlags, splitAnswers, extraFiles, AP_BIO_TAGS, cleanTagList, matchTags, parseArr, questionView, createJob, addSingle, reanalyze, resume, kick, zipPathFor, naturalSort, stop() { stopped = true; } };
+module.exports = { rangeFromName, parseAnswerKey, computeFlags, splitAnswers, extraFiles, AP_BIO_TAGS, cleanTagList, matchTags, parseArr, questionView, createJob, addSingle, reanalyze, resume, kick, zipPathFor, naturalSort, stop() { stopped = true; } };

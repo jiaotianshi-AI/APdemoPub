@@ -4,7 +4,7 @@ const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
 const fs = require("fs");
 const { state, ANON, H, PASSWORD, uid, makeUser, makeWritingStudent, linkSupervisor, loginCtx, uploadPdf, pdf } = require("./helpers");
-const { makeZip, fakePdf } = require("./zip-helper");
+const { makeZip, fakePdf, textPdf } = require("./zip-helper");
 
 test.describe.configure({ mode: "serial" });
 test.beforeEach(({}, testInfo) => { test.skip(testInfo.project.name !== "chromium", "AI 设置是全局的，只在 chromium 项目里串行运行"); });
@@ -1839,7 +1839,7 @@ test("题库题组：AI 识别出共用题干的多个小问（小问数量、�
   expect(g.flags).toEqual(["group_check"]);
   expect([short.partCount, short.answers]).toEqual([5, ["B", "B", "", "", ""]]);   // AI 少给了答案：缺的留空并提示缺答案
   expect(short.flags).toEqual(expect.arrayContaining(["no_answer", "group_check"]));
-  expect([f.partCount, f.flags]).toEqual([4, ["group_check"]]);
+  expect([f.partCount, f.flags]).toEqual([4, []]);   // FRQ 本来就有小问，不提示核对
   // 管理员核对（保存小问数量）后，重新分析不再改小问数量，标记消失
   const r = await admin.patch(`/api/admin/bank/questions/${g.id}`, { headers: H, data: { partCount: 3 } });
   expect((await r.json()).question.flags).toEqual([]);
@@ -1868,5 +1868,43 @@ test("题库题组：AI 识别出共用题干的多个小问（小问数量、�
   expect(rep).toContain("AI 原始返回");
   expect(rep).toContain("方式 native-pdf");
   expect(rep).not.toContain(KEY);
+  await admin.dispose();
+});
+
+test("题库：连续几道题在一个 PDF 里（MC-Q04-Q08）→ 作为一个题组导入，小问数量取自文件名，答案按答案表文字读取；FRQ 满分从评分标准文字读取；年度 FRQ 答案文件作为评分标准；选择题答案表不会当成 FRQ 评分标准", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const b = await bankWith(admin);
+  await importZip(admin, b.id, makeZip([
+    { name: "2021_MCQ_Q04-Q08.pdf", data: fakePdf("TAGS=3.2 ANSWERS=A,A,A,A,A") },       // AI 判断全是 A，答案表会纠正
+    { name: "2021_MCQ_07.pdf", data: fakePdf("TAGS=3.3") },
+    { name: "2021_mcq_answers.pdf", data: textPdf("Answer key 1-5 ADDDC 6-10 AACCC") },
+    { name: "2021_Q1.pdf", data: fakePdf("TAGS=4.3") },
+    { name: "2021_Q1_scoring.pdf", data: textPdf("Question 1: Experimental design 9 points") },
+    { name: "2021_Q2.pdf", data: fakePdf("TAGS=6.4 MAX=6") },
+    { name: "2021_frq_answers.pdf", data: fakePdf("handwritten frq answers") }
+  ]));
+  const job = await waitJob(admin, b.id);
+  expect(job.status, job.message).toBe("done");
+  const qs = await bankQs(admin, b.id);
+  const set = qs.find((q) => q.number === "4-8");
+  expect([set.type, set.partCount, set.answers, set.answerSource]).toEqual(["mcq", 5, ["D", "C", "A", "A", "C"], "pdf"]);
+  expect(set.flags).toEqual([]);
+  const m7 = qs.find((q) => q.number === "7");
+  expect([m7.partCount, m7.answers, m7.answerSource]).toEqual([1, ["A"], "pdf"]);   // 单题也从答案表读：第 7 题是 A
+  const q1 = qs.find((q) => q.type === "frq" && q.number === "1"), q2 = qs.find((q) => q.type === "frq" && q.number === "2");
+  expect([q1.maxScore, q1.flags]).toEqual([9, []]);                                  // AI 没给满分 → 从评分标准文字里读到 9 points
+  expect(q2.maxScore).toBe(6);
+  expect(q2.rubricFileId).toBeTruthy();                                              // 年度 FRQ 答案文件当作评分标准
+  expect(q2.flags).toEqual([]);
+  expect(q1.rubricFileId).not.toBe(q2.rubricFileId);
+  // 发给 AI 的 FRQ 分析里没有选择题答案表
+  const rq = await reqs(request);
+  const ana = rq.filter((x) => (x.blocks || []).some((bl) => (bl.text || "").includes("sub-questions hint")));
+  expect(ana.length).toBe(1);
+  expect(ana[0].blocks.map((bl) => bl.text).join("\n")).toContain("5 consecutive questions (4 to 8)");
+  const rep = await (await admin.get(`/api/admin/bank/banks/${b.id}/diagnostics`)).text();
+  expect(rep).toContain("2021_MCQ_Q04-Q08.pdf");
   await admin.dispose();
 });

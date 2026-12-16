@@ -71,7 +71,7 @@ function compute(b) {
     check: {
       disabled: count((q) => !q.enabled), pending: count((q) => q.status === 'pending' || q.status === 'analyzing'), error: count((q) => q.status === 'error'),
       noTags: count((q) => q.flags.includes('no_tags')), answerByAi: count((q) => q.flags.includes('answer_by_ai')), noAnswer: count((q) => q.flags.includes('no_answer')),
-      groupCheck: count((q) => q.flags.includes('group_check')), noRubric: count((q) => q.flags.includes('no_rubric'))
+      groupCheck: count((q) => q.flags.includes('group_check')), noRubric: count((q) => q.flags.includes('no_rubric')), noMax: count((q) => q.flags.includes('no_max_score'))
     },
     coveredTags: tagList.filter((t) => t.total).length,
     units, tags: tagList, uncovered: tagList.filter((t) => !t.total).map((t) => t.tag), top, topPairs, years, unknownTags: Array.from(unknown, ([tag, n]) => ({ tag, count: n })), suspicious,
@@ -93,7 +93,7 @@ function report(s) {
   P(`- 有知识点的题 ${t.tagged} 道，平均每题 ${t.avgTags} 个知识点，知识点出现 ${t.tagUses} 次`);
   P(`- 词表 ${s.bank.vocab} 个知识点，有题的 ${s.coveredTags} 个（${pct(s.coveredTags, s.bank.vocab)}%），没有题的 ${s.uncovered.length} 个`);
   const c = s.check;
-  P(`- 待核对：没有知识点 ${c.noTags}，答案是 AI 判断的 ${c.answerByAi}，缺答案 ${c.noAnswer}，题组待核对 ${c.groupCheck}，没有评分标准 ${c.noRubric}，分析失败 ${c.error}，分析中 ${c.pending}，已停用 ${c.disabled}`);
+  P(`- 待核对：没有知识点 ${c.noTags}，答案是 AI 判断的 ${c.answerByAi}，缺答案 ${c.noAnswer}，题组待核对 ${c.groupCheck}，没有评分标准 ${c.noRubric}，缺满分 ${c.noMax}，分析失败 ${c.error}，分析中 ${c.pending}，已停用 ${c.disabled}`);
   P();
   P('## 按单元');
   P('| 单元 | 知识点数 | 有题的知识点 | 题数 | 知识点出现次数 | 占比 |');

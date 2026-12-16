@@ -482,6 +482,9 @@ for (const [tbl, col] of [['bq_jobs', 'diag'], ['bq_questions', 'ai_diag']]) {
   if (!db.prepare(`PRAGMA table_info(${tbl})`).all().some((c) => c.name === col)) db.exec(`ALTER TABLE ${tbl} ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
 }
 if (startVersion < 15) db.exec('PRAGMA user_version = 15');
+// 16 = 年度答案文件适用的题型（选择题答案表 / FRQ 评分标准或答案 / 都适用）
+if (!db.prepare('PRAGMA table_info(bq_job_files)').all().some((c) => c.name === 'key_for')) db.exec("ALTER TABLE bq_job_files ADD COLUMN key_for TEXT NOT NULL DEFAULT 'mcq'");
+if (startVersion < 16) db.exec('PRAGMA user_version = 16');
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 
 // 事务辅助：fn 抛异常则回滚

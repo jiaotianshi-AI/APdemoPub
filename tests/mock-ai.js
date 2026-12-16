@@ -70,8 +70,12 @@ function bankOrganizeJson(allText) {
     }
     m = /^(\d{4})_MCQ_(\d+)\.pdf$/i.exec(b);
     if (m) { questions.push({ question_index: f.i, rubric_index: -1, year: Number(m[1]), number: String(Number(m[2])), type: "mcq" }); used.add(f.i); continue; }
+    m = /^(\d{4})_MCQ_Q(\d+)-Q(\d+)\.pdf$/i.exec(b);
+    if (m) { questions.push({ question_index: f.i, rubric_index: -1, year: Number(m[1]), number: `${Number(m[2])}-${Number(m[3])}`, type: "mcq" }); used.add(f.i); continue; }
     m = /^(\d{4})_mcq_answers\.pdf$/i.exec(b);
-    if (m) { keys.push({ file_index: f.i, year: Number(m[1]) }); used.add(f.i); }
+    if (m) { keys.push({ file_index: f.i, year: Number(m[1]), for_type: "mcq" }); used.add(f.i); continue; }
+    m = /^(\d{4})_frq_answers\.pdf$/i.exec(b);
+    if (m) { keys.push({ file_index: f.i, year: Number(m[1]), for_type: "frq" }); used.add(f.i); }
   }
   for (const f of lines) if (!used.has(f.i)) ignored.push(f.i);
   return JSON.stringify({ questions, answer_keys: keys, ignored });

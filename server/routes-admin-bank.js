@@ -275,7 +275,7 @@ async function mergeQuestions(req, res, ctx, bankId) {
     for (const f of extraQ) ins.run(main.id, f, 'question', pos++);
     pos = keepR.length;
     for (const f of extraR) if (!keepR.includes(f)) ins.run(main.id, f, 'rubric', pos++);
-    const flags = bank.computeFlags({ tags, year: main.year, number: main.number, qtype: main.qtype, part_count: parts, parts_checked: 1, answer_key: finalAnswers, answer_source: source, rubric_file_id: rubricId || (extraR[0] || null) });
+    const flags = bank.computeFlags({ tags, year: main.year, number: main.number, qtype: main.qtype, part_count: parts, parts_checked: 1, max_score: anyScore ? Math.min(score, 100) : null, answer_key: finalAnswers, answer_source: source, rubric_file_id: rubricId || (extraR[0] || null) });
     db.prepare('UPDATE bq_questions SET part_count = ?, parts_checked = 1, answer_key = ?, answer_source = ?, tags = ?, max_score = ?, flags = ?, updated_at = ? WHERE id = ?')
       .run(parts, finalAnswers, source, JSON.stringify(tags.filter((t) => vocab.includes(t)).slice(0, 6)), anyScore ? Math.min(score, 100) : null, JSON.stringify(flags), now(), main.id);
     for (const x of rows.slice(1)) {   // 其余题的行删掉（文件已挂到主题下；级联删除它们自己的续页行之前先挂好了）
@@ -308,7 +308,7 @@ async function setRubric(req, res, ctx, id) {
   const f = await files.saveUpload(req, ctx.account.id);
   db.prepare('UPDATE bq_questions SET rubric_file_id = ?, updated_at = ? WHERE id = ?').run(f.id, now(), id);
   const row = questionRow(id);
-  db.prepare('UPDATE bq_questions SET flags = ? WHERE id = ?').run(JSON.stringify(bank.computeFlags({ tags: bank.parseArr(row.tags), year: row.year, number: row.number, qtype: row.qtype, part_count: row.part_count, parts_checked: row.parts_checked, answer_key: row.answer_key, answer_source: row.answer_source, rubric_file_id: f.id })), id);
+  db.prepare('UPDATE bq_questions SET flags = ? WHERE id = ?').run(JSON.stringify(bank.computeFlags({ tags: bank.parseArr(row.tags), year: row.year, number: row.number, qtype: row.qtype, part_count: row.part_count, parts_checked: row.parts_checked, max_score: row.max_score, answer_key: row.answer_key, answer_source: row.answer_source, rubric_file_id: f.id })), id);
   if (q.rubric_file_id) files.deleteIfUnreferenced([q.rubric_file_id]);
   audit(ctx.account.username, 'bank_set_rubric', String(q.bank_id), `#${id}`);
   sendJson(res, 200, { question: bank.questionView(questionRow(id)) });

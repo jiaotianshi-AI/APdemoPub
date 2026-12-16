@@ -555,3 +555,16 @@ test("知识点分析：统计（覆盖、单元、年度、组合、没有题�
   await expect(page.locator("#f-tag")).toHaveValue("3.2 Enzymes");
   await admin.dispose();
 });
+
+test("题库：文件名里的题号范围和答案表文字解析", async () => {
+  const bank = require("../server/bank");
+  expect(bank.rangeFromName("2024-MC-按题组/MC-Q04-Q08.pdf")).toEqual({ a: 4, b: 8 });
+  expect(bank.rangeFromName("MC-Q09-Q10.pdf")).toEqual({ a: 9, b: 10 });
+  expect(bank.rangeFromName("MC-Q18.pdf")).toBeNull();
+  expect(bank.rangeFromName("2021-FRQ/FRQ-Q01.pdf")).toBeNull();
+  const m = bank.parseAnswerKey("1-5 ADDDC 6-10 AACCC 11-15 AACDB");
+  expect([m.get(1), m.get(4), m.get(5), m.get(8), m.get(15), m.size]).toEqual(["A", "D", "C", "C", "B", 15]);
+  expect(bank.parseAnswerKey("1-5 ADD 6-10 AACCC").size).toBe(5);          // 字母数量对不上的段落不采用
+  expect(bank.parseAnswerKey("1. B  2. C 3) D").size).toBe(3);
+  expect(bank.parseAnswerKey("nothing useful").size).toBe(0);
+});
