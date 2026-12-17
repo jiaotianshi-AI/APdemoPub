@@ -494,9 +494,11 @@ test("诊断报告：只有管理员能下载；没导入过时有说明；内�
   expect(text).toContain("题库诊断报告");
   expect(text).toContain("还没有导入过");
   expect((await admin.get("/api/admin/bank/banks/999999/diagnostics")).status()).toBe(404);
+  expect((await admin.get("/api/admin/bank/banks/999999/package")).status()).toBe(404);
   expect((await playwright.request.newContext({ baseURL, storageState: ANON }).then((c) => c.get(`/api/admin/bank/banks/${b.id}/diagnostics`))).status()).toBe(401);
   const stu = await makeUser("student", "bkdg", "AP Biology");
   expect((await (await loginCtx(playwright, baseURL, stu.username)).get(`/api/admin/bank/banks/${b.id}/diagnostics`)).status()).toBe(403);
+  expect((await (await loginCtx(playwright, baseURL, stu.username)).get(`/api/admin/bank/banks/${b.id}/package`)).status()).toBe(403);
   await admin.dispose();
 });
 

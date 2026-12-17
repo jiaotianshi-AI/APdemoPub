@@ -1906,5 +1906,33 @@ test("题库：连续几道题在一个 PDF 里（MC-Q04-Q08）→ 作为一个�
   expect(ana[0].blocks.map((bl) => bl.text).join("\n")).toContain("5 consecutive questions (4 to 8)");
   const rep = await (await admin.get(`/api/admin/bank/banks/${b.id}/diagnostics`)).text();
   expect(rep).toContain("2021_MCQ_Q04-Q08.pdf");
+  // 打包下载：清单 + 知识点 + PDF（含共用的答案表只放一份）；清单版不含 PDF
+  const zipmod = require("../server/zip");
+  const dl = async (qs) => {
+    const r = await admin.get(`/api/admin/bank/banks/${b.id}/package${qs}`);
+    expect(r.status()).toBe(200);
+    expect(r.headers()["content-type"]).toBe("application/zip");
+    const f = require("path").join(require("os").tmpdir(), "pkg-" + Date.now() + Math.random() + ".zip");
+    fs.writeFileSync(f, await r.body());
+    const list = zipmod.listEntries(f);
+    return { f, list, read: (n) => zipmod.readEntry(f, list.find((e) => e.name === n), { maxBytes: 50e6 }) };
+  };
+  const full = await dl("");
+  const names = full.list.map((e) => e.name);
+  for (const n of ["README.txt", "questions.csv", "manifest.json", "vocabulary.txt", "diagnostics.txt", "analysis.txt"]) expect(names).toContain(n);
+  expect(names.filter((n) => n.startsWith("questions/")).length).toBe(4);       // 4-8 题组、7 题、FRQ 1、FRQ 2
+  expect(names.filter((n) => n.startsWith("keys/")).length).toBe(1);            // 选择题答案表是共用的，只放一份
+  expect(names.filter((n) => n.startsWith("rubrics/")).length).toBe(2);
+  const man = JSON.parse(full.read("manifest.json").toString());
+  const mset = man.questions.find((q) => q.number === "4-8");
+  expect([mset.partCount, mset.answers, mset.tags.length > 0, mset.questionFiles.length]).toEqual([5, ["D", "C", "A", "A", "C"], true, 1]);
+  expect(full.read(mset.questionFiles[0]).toString("latin1").startsWith("%PDF")).toBe(true);
+  const csv = full.read("questions.csv").toString();
+  expect(csv.charCodeAt(0)).toBe(0xfeff);
+  expect(csv).toContain("D,C,A,A,C");
+  const light = await dl("?pdf=0");
+  expect(light.list.map((e) => e.name).some((n) => n.endsWith(".pdf"))).toBe(false);
+  expect(light.list.length).toBe(6);
+  [full.f, light.f].forEach((x) => fs.unlinkSync(x));
   await admin.dispose();
 });

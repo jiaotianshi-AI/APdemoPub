@@ -73,4 +73,39 @@ function readEntry(file, entry, { maxBytes }) {
   } finally { fs.closeSync(fd); }
 }
 
-module.exports = { listEntries, readEntry, ZipError };
+/* ---------- 写 zip（打包下载用）：逐个文件写出，内存里一次只放一个文件；PDF 本来就是压缩过的，用“存储”方式 ---------- */
+function dosTime(d) {
+  return { time: (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2), date: ((Math.max(d.getFullYear(), 1980) - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate() };
+}
+// entries: [{ name, read: () => Buffer }]；out 是可写流（如 HTTP 响应）
+async function writeZip(out, entries) {
+  const crc32 = require('zlib').crc32;
+  const write = (buf) => new Promise((resolve, reject) => { out.once('error', reject); if (out.write(buf)) resolve(); else out.once('drain', resolve); });
+  const { time, date } = dosTime(new Date());
+  const central = [];
+  let offset = 0;
+  for (const e of entries) {
+    const data = e.read();
+    const name = Buffer.from(e.name, 'utf8');
+    const crc = crc32(data) >>> 0;
+    const head = Buffer.alloc(30);
+    head.writeUInt32LE(0x04034b50, 0); head.writeUInt16LE(20, 4); head.writeUInt16LE(0x0800, 6); head.writeUInt16LE(0, 8);
+    head.writeUInt16LE(time, 10); head.writeUInt16LE(date, 12); head.writeUInt32LE(crc, 14);
+    head.writeUInt32LE(data.length, 18); head.writeUInt32LE(data.length, 22); head.writeUInt16LE(name.length, 26); head.writeUInt16LE(0, 28);
+    await write(head); await write(name); if (data.length) await write(data);
+    const c = Buffer.alloc(46);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(20, 4); c.writeUInt16LE(20, 6); c.writeUInt16LE(0x0800, 8); c.writeUInt16LE(0, 10);
+    c.writeUInt16LE(time, 12); c.writeUInt16LE(date, 14); c.writeUInt32LE(crc, 16); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(data.length, 24);
+    c.writeUInt16LE(name.length, 28); c.writeUInt32LE(offset, 42);
+    central.push(Buffer.concat([c, name]));
+    offset += 30 + name.length + data.length;
+    if (offset > 0xf0000000) throw new ZipError('TOO_BIG', '打包的文件太大（超过 3.7GB）。');
+  }
+  const cd = Buffer.concat(central);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  if (entries.length > 0xffff) throw new ZipError('TOO_MANY', '打包的文件太多。');
+  await write(cd); await write(end);
+}
+
+module.exports = { listEntries, readEntry, writeZip, ZipError };

@@ -154,8 +154,12 @@
     }
   }
   function pollJob() {
-    $("diag-link").hidden = $("diag-note").hidden = !state.bank;
-    if (state.bank) $("diag-link").href = "/api/admin/bank/banks/" + state.bank + "/diagnostics";
+    $("diag-link").hidden = $("diag-note").hidden = $("pkg-link").hidden = $("pkg-list-link").hidden = !state.bank;
+    if (state.bank) {
+      $("diag-link").href = "/api/admin/bank/banks/" + state.bank + "/diagnostics";
+      $("pkg-link").href = "/api/admin/bank/banks/" + state.bank + "/package";
+      $("pkg-list-link").href = "/api/admin/bank/banks/" + state.bank + "/package?pdf=0";
+    }
     if (!state.bank) { drawJob(null); return Promise.resolve(null); }
     return api("GET", "/api/admin/bank/banks/" + state.bank + "/job").then(function (d) {
       drawJob(d.job);

@@ -324,7 +324,7 @@ function sendBankFile(req, res, fileId) {
 /* ---------- 诊断报告（给管理员下载、发给开发者排查：不含 PDF 内容原文和密钥） ---------- */
 const DIAG_MAX_BYTES = 3 * 1024 * 1024;
 const jparse = (s) => { try { return JSON.parse(s) || {}; } catch (e) { return {}; } };
-function diagnostics(res, ctx, bankId) {
+function diagnostics(res, ctx, bankId, quiet) {
   const b = bankRow(bankId);
   const job = db.prepare('SELECT * FROM bq_jobs WHERE bank_id = ? ORDER BY id DESC LIMIT 1').get(bankId);
   const cfg = daily.aiConfig();
@@ -391,10 +391,75 @@ function diagnostics(res, ctx, bankId) {
       size += Buffer.byteLength(out.slice(start).join('\n'));
     }
   }
-  audit(ctx.account.username, 'bank_diagnostics', b.name, job ? `job #${job.id}` : '');
+  if (!quiet) audit(ctx.account.username, 'bank_diagnostics', b.name, job ? `job #${job.id}` : '');
   const body = out.join('\n') + '\n';
   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(body), 'Content-Disposition': `attachment; filename="focusgo-bank-diagnostics-${b.id}.txt"`, 'Cache-Control': 'no-store' });
   res.end(body);
+}
+
+/* ---------- 整体打包下载（题目 PDF + 评分标准 + 清单 + 知识点 + 诊断/分析报告）：发给开发者检查用 ---------- */
+const PACKAGE_MAX_PDF_BYTES = 600 * 1024 * 1024;
+const safeName = (s) => String(s).replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'file';
+function textOf(fn) { // 借用已有的报告生成函数，拿到文本而不真的发送
+  let body = '';
+  const fake = { writeHead() {}, end(b) { body = b; } };
+  fn(fake);
+  return body;
+}
+async function packageBank(req, res, ctx, bankId, url) {
+  const b = bankRow(bankId);
+  const withPdf = url.searchParams.get('pdf') !== '0';
+  const qs = db.prepare('SELECT * FROM bq_questions WHERE bank_id = ? ORDER BY year, CAST(number AS INTEGER), number, id').all(bankId);
+  const job = db.prepare('SELECT * FROM bq_jobs WHERE bank_id = ? ORDER BY id DESC LIMIT 1').get(bankId);
+  const entries = [];
+  const fileEntry = new Map();       // file_id → zip 里的路径（共用的答案表只放一份）
+  const used = new Set();
+  let pdfBytes = 0;
+  const addFile = (fileId, dir, base) => {
+    if (!withPdf || !fileId) return null;
+    if (fileEntry.has(fileId)) return fileEntry.get(fileId);
+    const f = db.prepare('SELECT * FROM files WHERE id = ?').get(fileId);
+    if (!f) return null;
+    let name = `${dir}/${safeName(base)}.pdf`, n = 2;
+    while (used.has(name)) name = `${dir}/${safeName(base)}_${n++}.pdf`;
+    used.add(name); fileEntry.set(fileId, name);
+    pdfBytes += f.size || 0;
+    entries.push({ name, read: () => { try { return fs.readFileSync(files.pathFor(f.stored_name)); } catch (e) { return Buffer.alloc(0); } } });
+    return name;
+  };
+  const rows = [], manifest = [];
+  for (const r of qs) {
+    const v = bank.questionView(r);
+    const stem = `${v.year || 'xxxx'}_${v.type === 'mcq' ? 'MCQ' : 'FRQ'}_${v.number || 'x'}_id${v.id}`;
+    const qf = [addFile(v.questionFileId, 'questions', stem), ...v.extraQuestionFileIds.map((f, i) => addFile(f, 'questions', `${stem}_part${i + 2}`))].filter(Boolean);
+    const rf = [addFile(v.rubricFileId, v.type === 'mcq' ? 'keys' : 'rubrics', `${stem}_${v.type === 'mcq' ? 'key' : 'rubric'}`), ...v.extraRubricFileIds.map((f, i) => addFile(f, 'rubrics', `${stem}_rubric${i + 2}`))].filter(Boolean);
+    manifest.push({ id: v.id, year: v.year, number: v.number, type: v.type, partCount: v.partCount, partsChecked: v.partsChecked, answers: v.answers, answerSource: v.answerSource, maxScore: v.maxScore, tags: v.tags, status: v.status, enabled: v.enabled, flags: v.flags, error: v.error, sourceName: v.sourceName, questionFiles: qf, rubricFiles: rf });
+    rows.push([v.id, v.year || '', v.number, v.type === 'mcq' ? '选择题' : 'FRQ', v.partCount, v.answers.join(','), v.answerSource, v.maxScore || '', v.tags.join(' | '), v.status, v.enabled ? '是' : '否', v.flags.join(','), v.sourceName, qf.join(' ; '), rf.join(' ; ')]);
+  }
+  if (withPdf && job) {   // 这次导入里没被用上的文件（未匹配）也放进去，方便核对 AI 是不是漏了
+    for (const x of db.prepare("SELECT * FROM bq_job_files WHERE job_id = ? AND role IN ('unmatched')").all(job.id)) addFile(x.file_id, 'unmatched', x.name.replace(/\.pdf$/i, '').replace(/[\\/]/g, '__'));
+  }
+  if (pdfBytes > PACKAGE_MAX_PDF_BYTES) throw httpError(422, 'TOO_BIG', `PDF 加起来超过 ${Math.round(PACKAGE_MAX_PDF_BYTES / 1048576)}MB，请改用“清单包”（不含 PDF）。`);
+  const head = ['编号', '年度', '题号', '类型', '小问数', '答案', '答案来源', '满分', '知识点', '状态', '启用', '标记', '来源文件', '题目PDF', '评分标准/答案PDF'];
+  const csv = '\ufeff' + [head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+  const vocab = bank.parseArr(b.tags);
+  const readme = `FocusGo 题库打包（${b.name}）\n生成时间：${new Date().toISOString()}\n\n` +
+    `questions.csv  每道题的年度、题号、类型、小问数、答案、满分、知识点、状态、标记和对应的 PDF 路径\nmanifest.json  同样的内容（程序可读）\nvocabulary.txt 这个题库的知识点词表\ndiagnostics.txt 最近一次导入的诊断报告（AI 整理和逐题分析的过程）\nanalysis.txt   知识点分析报告\n` +
+    (withPdf ? `questions/ rubrics/ keys/  题目 PDF、FRQ 评分标准、选择题答案表（文件名里的 id 对应 questions.csv 的编号）\nunmatched/     最近一次导入里没被用到的文件\n` : '（这是不含 PDF 的清单包）\n') +
+    `\n不含密钥和学生信息。\n`;
+  const all = [
+    { name: 'README.txt', read: () => Buffer.from(readme) },
+    { name: 'questions.csv', read: () => Buffer.from(csv) },
+    { name: 'manifest.json', read: () => Buffer.from(JSON.stringify({ bank: { id: b.id, name: b.name, subject: b.subject }, questions: manifest }, null, 2)) },
+    { name: 'vocabulary.txt', read: () => Buffer.from(vocab.join('\n') + '\n') },
+    { name: 'diagnostics.txt', read: () => Buffer.from(textOf((r) => diagnostics(r, ctx, bankId, true))) },
+    { name: 'analysis.txt', read: () => Buffer.from(analysis.report(analysis.compute(b))) },
+    ...entries
+  ];
+  audit(ctx.account.username, 'bank_package', b.name, `${qs.length} 道题${withPdf ? '，含 PDF' : ''}`);
+  res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="focusgo-bank-${b.id}${withPdf ? '' : '-list'}.zip"`, 'Cache-Control': 'no-store' });
+  try { await zip.writeZip(res, all); } catch (e) { res.destroy(); return; }
+  res.end();
 }
 
 /* ---------- 知识点分析 ---------- */
@@ -482,6 +547,8 @@ module.exports = async function adminBankApi(req, res, pathname, ctx) {
   }
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/diagnostics$/.exec(pathname);
   if (m && M === 'GET') return diagnostics(res, ctx, Number(m[1]));
+  m = /^\/api\/admin\/bank\/banks\/(\d+)\/package$/.exec(pathname);
+  if (m && M === 'GET') return packageBank(req, res, ctx, Number(m[1]), url);
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/analysis(\/export)?$/.exec(pathname);
   if (m && M === 'GET') return m[2] ? analysisExport(res, ctx, Number(m[1])) : analysisJson(res, Number(m[1]));
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/merge$/.exec(pathname);
