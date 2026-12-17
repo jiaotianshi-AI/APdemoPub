@@ -940,6 +940,7 @@
       targetBox(state.currentId);
       var cur = currentStudent();
       if (cur && cur.subject) $("t-subject").value = cur.subject;
+      $("t-unit").value = "Review";   // 新建时测试单元默认为 Review，可以改
       testForm.files = fileList($("q-files"), []);
     } else {
       clear(box);

@@ -150,6 +150,8 @@ test("新建测试的校验提示", async ({ page }) => {
   await page.click("#test-submit");
   await expect(page.locator("#test-error")).toContainText("测试科目");
   await page.fill("#t-subject", "AP Biology");
+  await expect(page.locator("#t-unit")).toHaveValue("Review");   // 测试单元默认是 Review
+  await page.fill("#t-unit", "");
   await page.click("#test-submit");
   await expect(page.locator("#test-error")).toContainText("测试单元");
   await page.fill("#t-unit", "Unit 1");
