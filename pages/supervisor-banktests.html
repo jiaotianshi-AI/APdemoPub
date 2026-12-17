@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>题库测试 - 家长/老师端</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/css/auth.css">
+  <link rel="stylesheet" href="/assets/css/supervisor.css">
+  <link rel="stylesheet" href="/assets/css/supervisor-grading.css">
+  <link rel="stylesheet" href="/assets/css/supervisor-banktests.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="logo">FocusGo</span><span class="slogan">Focus. Steps. Progress.</span></div>
+      <div class="topbar-right">
+        <a class="btn" href="/supervisor">返回测试管理</a>
+        <span class="who" id="whoami"></span>
+        <button type="button" class="btn" id="logout-btn">退出登录</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="gt bt">
+    <h1>题库测试</h1>
+    <p class="muted">从题库里挑题组成一份测试，并布置给你的学生。学生在自己的页面里作答、AI 评分是下一阶段的功能，目前这里先完成组卷和管理。</p>
+
+    <section class="gt-block" aria-labelledby="l-title" id="list-block">
+      <div class="bt-head"><h2 id="l-title">我的题库测试</h2><button type="button" class="btn primary" id="new-btn">新建题库测试</button></div>
+      <p id="l-status" class="status" role="status"></p>
+      <ul id="t-list" class="gt-list"></ul>
+    </section>
+
+    <section class="gt-block" aria-labelledby="e-title" id="editor" hidden>
+      <h2 id="e-title">新建题库测试</h2>
+      <form id="t-form" novalidate>
+        <div class="bt-grid">
+          <div class="field"><label for="t-name">测试名称</label><input id="t-name" type="text" maxlength="60" required></div>
+          <div class="field"><label for="t-time">限时（分钟，留空 = 不限时）</label><input id="t-time" type="number" min="1" max="600" step="1" inputmode="numeric"></div>
+        </div>
+        <div class="field"><label for="t-note">备注（可选）</label><textarea id="t-note" rows="2" maxlength="500"></textarea></div>
+        <fieldset class="bt-students">
+          <legend class="label">布置给</legend>
+          <div id="t-students"></div>
+          <p id="no-stu" class="muted" hidden>你还没有关联的 AP 学生，测试可以先保存，以后再布置。</p>
+        </fieldset>
+
+        <h3 class="bt-h3">已选题目 <span id="sel-count"></span></h3>
+        <p id="sel-sum" class="muted"></p>
+        <ol id="sel-list" class="gt-list bt-sel"></ol>
+        <p id="sel-empty" class="muted">还没有选题，请在下面的题库里挑选。</p>
+
+        <div class="gt-actions">
+          <button type="submit" class="btn primary" id="save-btn">保存</button>
+          <button type="button" class="btn" id="cancel-btn">取消</button>
+        </div>
+        <p id="e-msg" class="status" role="status"></p>
+      </form>
+
+      <h3 class="bt-h3">从题库选题</h3>
+      <form id="filters" class="gt-filters" novalidate>
+        <div class="field"><label for="f-bank">题库</label><select id="f-bank"></select></div>
+        <div class="field"><label for="f-year">年度</label><select id="f-year"><option value="">全部</option></select></div>
+        <div class="field"><label for="f-type">类型</label><select id="f-type"><option value="">全部</option><option value="frq">FRQ</option><option value="mcq">选择题</option></select></div>
+        <div class="field"><label for="f-tag">知识点</label><select id="f-tag"><option value="">全部</option></select></div>
+      </form>
+      <div class="gt-actions"><button type="button" class="btn" id="add-all">把当前列表里的题全部加入</button></div>
+      <p id="q-summary" class="status" role="status"></p>
+      <ul id="q-list" class="gt-list"></ul>
+      <div class="more-row"><button type="button" class="btn" id="q-more" hidden>加载更多</button></div>
+    </section>
+  </main>
+
+  <script src="/assets/js/page-common.js"></script>
+  <script src="/assets/js/supervisor-banktests.js"></script>
+  <script src="/assets/js/note-fab.js"></script>
+</body>
+</html>

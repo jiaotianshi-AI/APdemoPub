@@ -485,6 +485,32 @@ if (startVersion < 15) db.exec('PRAGMA user_version = 15');
 // 16 = 年度答案文件适用的题型（选择题答案表 / FRQ 评分标准或答案 / 都适用）
 if (!db.prepare('PRAGMA table_info(bq_job_files)').all().some((c) => c.name === 'key_for')) db.exec("ALTER TABLE bq_job_files ADD COLUMN key_for TEXT NOT NULL DEFAULT 'mcq'");
 if (startVersion < 16) db.exec('PRAGMA user_version = 16');
+// 17 = 家长从题库组卷：测试、测试里的题、布置给的学生（学生作答在下一阶段）
+db.exec(`
+CREATE TABLE IF NOT EXISTS bq_tests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_by INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  time_limit_minutes INTEGER,                   -- 空 = 不限时
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bq_tests_owner ON bq_tests (created_by, updated_at);
+CREATE TABLE IF NOT EXISTS bq_test_items (
+  test_id INTEGER NOT NULL REFERENCES bq_tests(id) ON DELETE CASCADE,
+  question_id INTEGER NOT NULL REFERENCES bq_questions(id) ON DELETE CASCADE,
+  pos INTEGER NOT NULL,
+  PRIMARY KEY (test_id, question_id)
+);
+CREATE TABLE IF NOT EXISTS bq_test_students (
+  test_id INTEGER NOT NULL REFERENCES bq_tests(id) ON DELETE CASCADE,
+  student_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  assigned_at TEXT NOT NULL,
+  PRIMARY KEY (test_id, student_id)
+);
+`);
+if (startVersion < 17) db.exec('PRAGMA user_version = 17');
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 
 // 事务辅助：fn 抛异常则回滚

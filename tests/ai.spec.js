@@ -2101,3 +2101,102 @@ test("评分试验：页面——选题、输入回答、看到评分和薄弱�
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await s.admin.dispose();
 });
+
+/* ================= 家长端：题库测试（从题库挑题组卷并布置给学生） ================= */
+test("题库测试：创建/编辑/排序/删除；只能用可用题和自己的学生；别的家长看不到", async ({ playwright, baseURL, request }) => {
+  const s = await gradingSetup(playwright, baseURL, request);
+  const stu = await makeUser("student", "btstu", "AP Biology");
+  const stuW = await makeWritingStudent();
+  linkSupervisor(s.sup.id, stu.id); linkSupervisor(s.sup.id, stuW.id);
+  const other = await makeUser("supervisor", "btother");
+  const octx = await loginCtx(playwright, baseURL, other.username);
+  const post = (data) => s.sctx.post("/api/supervisor/bank/tests", { headers: H, data });
+  // 权限
+  expect((await s.admin.get("/api/supervisor/bank/tests")).status()).toBe(403);
+  expect((await (await playwright.request.newContext({ baseURL, storageState: ANON })).get("/api/supervisor/bank/tests")).status()).toBe(401);
+  // 校验
+  expect((await post({ name: "", questionIds: [s.q1.id] })).status()).toBe(422);
+  expect((await post({ name: "x", questionIds: [] })).status()).toBe(422);
+  expect((await post({ name: "x", questionIds: [999999] })).status()).toBe(422);
+  expect((await post({ name: "x", questionIds: [s.q1.id], timeLimitMinutes: 0 })).status()).toBe(422);
+  expect((await post({ name: "x", questionIds: [s.q1.id], studentIds: [stuW.id] })).status()).toBe(422);   // 写作学生
+  expect((await post({ name: "x", questionIds: [s.q1.id], studentIds: [999999] })).status()).toBe(404);
+  // 创建
+  const r = await post({ name: "第一单元小测", note: "备注", timeLimitMinutes: 45, studentIds: [stu.id], questionIds: [s.q2.id, s.q1.id, s.set.id, s.q1.id] });
+  expect(r.status()).toBe(201);
+  const t = (await r.json()).test;
+  expect(t.items.map((x) => x.id)).toEqual([s.q2.id, s.q1.id, s.set.id]);   // 重复题去掉，顺序保留
+  expect(t.summary).toMatchObject({ count: 3, mcqCount: 1, mcqParts: 5, frqCount: 2, frqMaxScore: 14, unavailable: 0 });
+  expect(t.students.map((x) => x.id)).toEqual([stu.id]);
+  // 别的家长看不到、改不了
+  expect((await (await octx.get("/api/supervisor/bank/tests")).json()).tests).toEqual([]);
+  expect((await octx.get(`/api/supervisor/bank/tests/${t.id}`)).status()).toBe(404);
+  expect((await octx.delete(`/api/supervisor/bank/tests/${t.id}`, { headers: H })).status()).toBe(404);
+  // 编辑：换顺序、改限时为不限时、取消布置
+  const u = await s.sctx.patch(`/api/supervisor/bank/tests/${t.id}`, { headers: H, data: { questionIds: [s.set.id, s.q1.id], timeLimitMinutes: null, studentIds: [] } });
+  expect(u.status()).toBe(200);
+  const t2 = (await u.json()).test;
+  expect([t2.items.map((x) => x.id), t2.timeLimitMinutes, t2.students.length, t2.name]).toEqual([[s.set.id, s.q1.id], null, 0, "第一单元小测"]);
+  // 停用题：已在测试里的保留并标记，新加的不行
+  expect((await s.admin.patch(`/api/admin/bank/questions/${s.q1.id}`, { headers: H, data: { enabled: false } })).status()).toBe(200);
+  const t3 = (await (await s.sctx.get(`/api/supervisor/bank/tests/${t.id}`)).json()).test;
+  expect(t3.summary.unavailable).toBe(1);
+  expect(t3.items.find((x) => x.id === s.q1.id).available).toBe(false);
+  expect((await s.sctx.patch(`/api/supervisor/bank/tests/${t.id}`, { headers: H, data: { name: "改名" } })).status()).toBe(200);
+  expect((await post({ name: "y", questionIds: [s.q1.id] })).status()).toBe(422);
+  // 题目被删除后，测试里自动少一题
+  expect((await s.admin.delete(`/api/admin/bank/questions/${s.set.id}`, { headers: H })).status()).toBe(200);
+  expect((await (await s.sctx.get(`/api/supervisor/bank/tests/${t.id}`)).json()).test.items.map((x) => x.id)).toEqual([s.q1.id]);
+  // 删除
+  expect((await s.sctx.delete(`/api/supervisor/bank/tests/${t.id}`, { headers: H })).status()).toBe(200);
+  expect((await (await s.sctx.get("/api/supervisor/bank/tests")).json()).tests).toEqual([]);
+  await s.admin.dispose();
+});
+
+test("题库测试：页面——选题、排序、保存、编辑、删除；无障碍；手机不出横向滚动", async ({ page, playwright, baseURL, request }) => {
+  const s = await gradingSetup(playwright, baseURL, request);
+  const stu = await makeUser("student", "btui", "AP Biology");
+  linkSupervisor(s.sup.id, stu.id);
+  await page.context().clearCookies();
+  expect((await page.request.post("/api/login", { headers: H, data: { username: s.sup.username, password: PASSWORD } })).status()).toBe(200);
+  await page.goto("/supervisor");
+  await page.getByRole("link", { name: "题库测试" }).click();
+  await expect(page).toHaveURL(/\/supervisor\/bank-tests$/);
+  await expect(page.locator("#l-status")).toContainText("还没有题库测试");
+  await page.click("#new-btn");
+  await expect(page.locator("#editor")).toBeVisible();
+  await page.selectOption("#f-bank", String(s.b.id));
+  await expect(page.locator("#q-list .gt-q")).toHaveCount(3);
+  await page.locator("#q-list .gt-q", { hasText: "第 2 题" }).getByRole("button", { name: `加入 #${s.q2.id}` }).click();
+  await page.locator("#q-list .gt-q", { hasText: "第 1 题" }).getByRole("button", { name: `加入 #${s.q1.id}` }).click();
+  await expect(page.locator("#sel-list > li")).toHaveCount(2);
+  await expect(page.locator("#sel-sum")).toContainText("满分合计 14");
+  await page.getByRole("button", { name: "上移第 2 题" }).click();
+  await expect(page.locator("#sel-list > li").first()).toContainText("第 1 题");
+  await page.click("#save-btn");
+  await expect(page.locator("#e-msg")).toContainText("请给这份测试起个名字");
+  await page.fill("#t-name", "页面测试");
+  await page.fill("#t-time", "30");
+  await page.locator("#t-students label", { hasText: stu.username }).locator("input").check();
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.map((v) => v.id + ": " + v.nodes.map((n) => n.html.slice(0, 80)).join(" | "))).toEqual([]);
+  await page.click("#save-btn");
+  await expect(page.locator("#editor")).toBeHidden();
+  const card = page.locator("#t-list .gt-q", { hasText: "页面测试" });
+  await expect(card).toContainText("限时 30 分钟");
+  await expect(card).toContainText(stu.username);
+  await expect(card).toContainText("FRQ 2 道（满分合计 14）");
+  // 编辑：移除一题
+  await card.getByRole("button", { name: "编辑 页面测试" }).click();
+  await expect(page.locator("#sel-list > li")).toHaveCount(2);
+  await page.getByRole("button", { name: /^移除 / }).first().click();
+  await page.click("#save-btn");
+  await expect(page.locator("#t-list .gt-q", { hasText: "页面测试" })).toContainText("FRQ 1 道");
+  await page.setViewportSize({ width: 390, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  // 删除
+  page.once("dialog", (d) => d.accept());
+  await page.locator("#t-list .gt-q", { hasText: "页面测试" }).getByRole("button", { name: "删除 页面测试" }).click();
+  await expect(page.locator("#l-status")).toContainText("还没有题库测试");
+  await s.admin.dispose();
+});

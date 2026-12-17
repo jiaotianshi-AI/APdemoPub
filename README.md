@@ -175,3 +175,5 @@ npx playwright test --project=chromium   # 只跑 Chromium
 题库「知识点分析」标签：覆盖、单元、年度、热门/缺失的知识点统计，可下载文本报告。
 
 家长端「AI 评分试验」：`/supervisor/grading-test`，从题库选题，输入或上传考生回答，AI 评分并指出薄弱知识点（不保存结果）。
+
+家长端「题库测试」：`/supervisor/bank-tests`，从题库挑题组成测试并布置给自己的 AP 学生（学生端作答和评分在下一阶段）。接口：`/api/supervisor/bank/tests`（GET/POST）、`/api/supervisor/bank/tests/:id`（GET/PATCH/DELETE）。
