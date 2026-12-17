@@ -1936,3 +1936,168 @@ test("题库：连续几道题在一个 PDF 里（MC-Q04-Q08）→ 作为一个�
   [full.f, light.f].forEach((x) => fs.unlinkSync(x));
   await admin.dispose();
 });
+
+/* ================= 家长端：AI 评分试验（题库选题 → 考生回答 → 评分 + 薄弱知识点，不保存） ================= */
+const { db: gdb } = require("../server/db");
+async function gradingSetup(playwright, baseURL, request) {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const b = await bankWith(admin);
+  await importZip(admin, b.id, makeZip([
+    { name: "2021_Q1.pdf", data: fakePdf("TAGS=4.3,6.4 MAX=8") },
+    { name: "2021_Q1_scoring.pdf", data: fakePdf("official rubric text") },
+    { name: "2021_Q2.pdf", data: fakePdf("TAGS=3.2 MAX=6") },
+    { name: "2021_MCQ_Q04-Q08.pdf", data: fakePdf("TAGS=3.3,1.1") },
+    { name: "2021_mcq_answers.pdf", data: textPdf("2021 AP Biology multiple choice answer key 1-5 ADDDC 6-10 AACCC") }
+  ]));
+  const job = await waitJob(admin, b.id);
+  expect(job.status, job.message).toBe("done");
+  const qs = await bankQs(admin, b.id);
+  const sup = await makeUser("supervisor", "gtsup");
+  const sctx = await loginCtx(playwright, baseURL, sup.username);
+  return { admin, b, sup, sctx, q1: qs.find((q) => q.type === "frq" && q.number === "1"), q2: qs.find((q) => q.type === "frq" && q.number === "2"), set: qs.find((q) => q.number === "4-8") };
+}
+const gtGrade = (s, qid, data) => s.sctx.post(`/api/supervisor/bank/grade-test?question=${qid}`, { headers: H, data });
+
+test("评分试验：只有家长/老师能用；题库和题目列表只含启用且分析完成的题；PDF 只能看题目和 FRQ 评分标准", async ({ playwright, baseURL, request }) => {
+  const s = await gradingSetup(playwright, baseURL, request);
+  expect((await s.admin.get("/api/supervisor/bank/banks")).status()).toBe(403);
+  expect((await (await playwright.request.newContext({ baseURL, storageState: ANON })).get("/api/supervisor/bank/banks")).status()).toBe(401);
+  const stu = await makeUser("student", "gtstu", "AP Biology");
+  expect((await (await loginCtx(playwright, baseURL, stu.username)).get("/api/supervisor/bank/banks")).status()).toBe(403);
+  const banks = (await (await s.sctx.get("/api/supervisor/bank/banks")).json()).banks;
+  const mine = banks.find((x) => x.id === s.b.id);
+  expect([mine.count, mine.tags.length > 0]).toEqual([3, true]);
+  const list = async (qs) => (await (await s.sctx.get(`/api/supervisor/bank/banks/${s.b.id}/questions${qs || ""}`)).json());
+  let d = await list();
+  expect(d.total).toBe(3);
+  const f = d.questions.find((q) => q.id === s.q1.id), f2 = d.questions.find((q) => q.id === s.q2.id), st = d.questions.find((q) => q.id === s.set.id);
+  expect([f.hasRubric, f.maxScore, f2.hasRubric]).toEqual([true, 8, false]);
+  expect([st.type, st.partCount, st.answersKnown]).toEqual(["mcq", 5, true]);
+  expect((await list("?type=mcq")).questions.length).toBe(1);
+  expect((await list("?type=zzz")).total === undefined).toBe(true);
+  await s.admin.patch(`/api/admin/bank/questions/${s.q2.id}`, { headers: H, data: { enabled: false } });
+  expect((await list()).total).toBe(2);
+  expect((await s.sctx.post(`/api/supervisor/bank/grade-test?question=${s.q2.id}`, { headers: H, data: { text: "x" } })).status()).toBe(404);   // 停用的题不能评
+  // PDF：题目和 FRQ 评分标准能看；选择题的答案表和停用的题不能看
+  const fq = (await (await s.admin.get(`/api/admin/bank/banks/${s.b.id}/questions?limit=50`)).json()).questions;
+  const aq1 = fq.find((q) => q.id === s.q1.id), aset = fq.find((q) => q.id === s.set.id), aq2 = fq.find((q) => q.id === s.q2.id);
+  expect((await s.sctx.get(`/api/supervisor/bank/files/${aq1.questionFileId}`)).status()).toBe(200);
+  expect((await s.sctx.get(`/api/supervisor/bank/files/${aq1.rubricFileId}`)).status()).toBe(200);
+  expect((await s.sctx.get(`/api/supervisor/bank/files/${aset.rubricFileId}`)).status()).toBe(404);
+  expect((await s.sctx.get(`/api/supervisor/bank/files/${aq2.questionFileId}`)).status()).toBe(404);
+  await s.admin.dispose();
+});
+
+test("评分试验：FRQ 文字回答——按评分标准打分，薄弱知识点只来自词表并带理由；没有评分标准时标注仅供参考；不保存任何记录", async ({ playwright, baseURL, request }) => {
+  const s = await gradingSetup(playwright, baseURL, request);
+  const before = gdb.prepare("SELECT (SELECT COUNT(*) FROM bq_attempts) AS a, (SELECT COUNT(*) FROM files) AS f").get();
+  await resetMock(request);
+  let r = await gtGrade(s, s.q1.id, { text: "The student says the enzyme is denatured. GSCORE=7 GINVENT" });
+  expect(r.status(), await r.text()).toBe(200);
+  let res = (await r.json()).result;
+  expect([res.kind, res.score, res.maxScore, res.official]).toEqual(["frq", 7, 8, true]);   // 满分用题库里的 8
+  expect(res.criteria.length).toBe(2);
+  expect(res.weakPoints.map((w) => w.tag)).toEqual(["4.3 Signal Transduction", "6.4 Translation"]);   // 编造的被丢弃
+  expect(res.weakPoints[0].reason).toContain("模拟理由");
+  expect(res.feedback).toContain("模拟");
+  const rq = (await reqs(request)).filter((x) => (x.blocks || []).some((bl) => (bl.text || "").includes("<student_answer>")));
+  expect(rq.length).toBe(1);
+  expect(rq[0].blocks.filter((bl) => bl.type === "document").length).toBe(2);               // 题目 + 评分标准
+  expect(rq[0].blocks.map((bl) => bl.text).join("\n")).toContain("The student says the enzyme is denatured");
+  // 超过满分的分数被压回满分
+  r = await gtGrade(s, s.q1.id, { text: "GSCORE=20" });
+  expect((await r.json()).result.score).toBe(8);
+  // 没有评分标准（Q2 已停用 → 先重新启用）
+  await s.admin.patch(`/api/admin/bank/questions/${s.q2.id}`, { headers: H, data: { enabled: true } });
+  r = await gtGrade(s, s.q2.id, { text: "answer GSCORE=4" });
+  res = (await r.json()).result;
+  expect([res.official, res.score, res.maxScore]).toEqual([false, 4, 6]);
+  // 输入检查
+  for (const bad of [{ text: "   " }, {}, { text: "x".repeat(20001) }]) expect((await gtGrade(s, s.q1.id, bad)).status(), JSON.stringify(bad).slice(0, 30)).toBe(422);
+  expect((await s.sctx.post("/api/supervisor/bank/grade-test", { headers: H, data: { text: "x" } })).status()).toBe(404);
+  // 不保存：没有新增作答记录，也没有新增文件
+  const after = gdb.prepare("SELECT (SELECT COUNT(*) FROM bq_attempts) AS a, (SELECT COUNT(*) FROM files) AS f").get();
+  expect(after).toEqual(before);
+  await s.admin.dispose();
+});
+
+test("评分试验：FRQ 上传 PDF 回答；不是 PDF / 选择题传 PDF 被拒绝；AI 出错时给出说明", async ({ playwright, baseURL, request }) => {
+  const s = await gradingSetup(playwright, baseURL, request);
+  const post = (qid, buf, type) => s.sctx.post(`/api/supervisor/bank/grade-test?question=${qid}`, { headers: { "X-Requested-With": "apdemo", "Content-Type": type || "application/pdf" }, data: buf });
+  await resetMock(request);
+  let r = await post(s.q1.id, fakePdf("handwritten answer GSCORE=5"));
+  expect(r.status(), await r.text()).toBe(200);
+  expect((await r.json()).result.score).toBe(5);
+  const rq = (await reqs(request)).filter((x) => (x.blocks || []).filter((bl) => bl.type === "document").length === 3);   // 题目 + 评分标准 + 考生回答
+  expect(rq.length).toBe(1);
+  expect((await post(s.q1.id, Buffer.from("not a pdf at all"))).status()).toBe(422);
+  expect((await post(s.set.id, fakePdf("x"))).status()).toBe(422);                                    // 选择题只能输入文字
+  await configure(s.admin, { apiKey: BAD_KEY });
+  r = await gtGrade(s, s.q1.id, { text: "answer" });
+  expect(r.status()).toBe(502);
+  expect((await r.json()).message).toMatch(/密钥|拒绝/);
+  await configure(s.admin, { apiKey: KEY });
+  await s.admin.dispose();
+});
+
+test("评分试验：选择题（题组）——程序判对错，AI 分析薄弱知识点；选项数量不对被拒绝", async ({ playwright, baseURL, request }) => {
+  const s = await gradingSetup(playwright, baseURL, request);
+  let r = await gtGrade(s, s.set.id, { text: "D, C, A, A, C" });
+  expect(r.status(), await r.text()).toBe(200);
+  let res = (await r.json()).result;
+  expect([res.kind, res.score, res.maxScore, res.parts.every((p) => p.right), res.weakPoints.length]).toEqual(["mcq", 5, 5, true, 0]);
+  r = await gtGrade(s, s.set.id, { text: "1.D 2.C 3.B 4.A 5.E" });
+  res = (await r.json()).result;
+  expect([res.score, res.maxScore, res.parts.map((p) => p.right)]).toEqual([3, 5, [true, true, false, true, false]]);
+  expect(res.parts[2]).toMatchObject({ part: 3, correct: "A", given: "B" });
+  expect(res.weakPoints.length).toBeGreaterThan(0);
+  expect(res.weakPoints[0].reason).toContain("模拟理由");
+  r = await gtGrade(s, s.set.id, { text: "D,C" });
+  expect(r.status()).toBe(422);
+  expect((await r.json()).message).toContain("5 个小问");
+  // 答案不全的选择题不能评
+  const adm = await s.admin.patch(`/api/admin/bank/questions/${s.set.id}`, { headers: H, data: { answers: ["D", "C", "", "A", "C"] } });
+  expect(adm.status()).toBe(200);
+  expect((await gtGrade(s, s.set.id, { text: "D,C,A,A,C" })).status()).toBe(409);
+  await s.admin.dispose();
+});
+
+test("评分试验：页面——选题、输入回答、看到评分和薄弱知识点；无障碍；手机不出横向滚动", async ({ page, playwright, baseURL, request }) => {
+  const s = await gradingSetup(playwright, baseURL, request);
+  await page.context().clearCookies();
+  expect((await page.request.post("/api/login", { headers: H, data: { username: s.sup.username, password: PASSWORD } })).status()).toBe(200);
+  await page.goto("/supervisor");
+  await page.getByRole("link", { name: "AI 评分试验" }).click();
+  await expect(page).toHaveURL(/\/supervisor\/grading-test$/);
+  await expect(page.locator("#logout-btn")).toBeVisible();
+  await page.selectOption("#f-bank", String(s.b.id));
+  await expect(page.locator("#q-list .gt-q")).toHaveCount(3);
+  await page.selectOption("#f-type", "frq");
+  await expect(page.locator("#q-list .gt-q")).toHaveCount(2);
+  const card = page.locator("#q-list .gt-q", { hasText: "第 1 题" });
+  await expect(card).toContainText("有评分标准");
+  await expect(card.getByRole("link", { name: "看评分标准" })).toBeVisible();
+  await card.getByRole("button", { name: `选择 #${s.q1.id}` }).click();
+  await expect(page.locator("#step2")).toBeVisible();
+  await page.fill("#a-text", "The enzyme was denatured. GSCORE=6");
+  await page.click("#go");
+  await expect(page.locator("#result-body .gt-score")).toHaveText("6 / 8");
+  await expect(page.locator("#result-body")).toContainText("按官方评分标准打分");
+  await expect(page.locator(".gt-weak li")).toHaveCount(2);
+  await expect(page.locator(".gt-weak li").first()).toContainText("4.3 Signal Transduction");
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.map((v) => v.id + ": " + v.nodes.map((n) => n.html.slice(0, 80)).join(" | "))).toEqual([]);
+  // 选择题：只有文字输入
+  await page.selectOption("#f-type", "mcq");
+  await page.locator("#q-list .gt-q").first().getByRole("button", { name: /选择 #/ }).click();
+  await expect(page.locator("#mode-box")).toBeHidden();
+  await expect(page.locator("#a-text-hint")).toContainText("5 个小问");
+  await page.fill("#a-text", "D,C,A,A,B");
+  await page.click("#go");
+  await expect(page.locator("#result-body .gt-score")).toHaveText("4 / 5");
+  await page.setViewportSize({ width: 390, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await s.admin.dispose();
+});

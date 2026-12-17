@@ -1,0 +1,33 @@
+.gt { max-width: 960px; margin: 0 auto; padding: 20px 16px 48px; }
+.gt h1 { font-size: 1.5rem; color: var(--c-primary-dark); }
+.gt-block { margin-top: 20px; padding: 16px 18px; background: var(--c-card); border: 1px solid var(--c-border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.gt-block h2 { font-size: 1.125rem; color: var(--c-primary-dark); }
+.gt-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0 14px; }
+.gt-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.gt-q { padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 12px; }
+.gt-q.is-picked { border-color: var(--c-primary); background: var(--c-primary-soft); }
+.gt-q-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.gt-q-main { font-weight: 600; }
+.gt-chip { padding: 2px 10px; border-radius: 999px; font-size: 0.8125rem; background: #e2e8f0; color: #334155; }
+.gt-chip.ok { background: var(--c-ok-bg); color: var(--c-ok); }
+.gt-chip.warn { background: #fef3c7; color: #78350f; }
+.gt-tags { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.gt-tag { padding: 1px 8px; border-radius: 8px; background: #f1f5f9; font-size: 0.8125rem; color: #334155; }
+.gt-actions { margin-top: 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.gt-actions a.btn { display: inline-flex; align-items: center; text-decoration: none; padding: 0 14px; }
+.gt-radio { display: flex; align-items: flex-start; gap: 8px; min-height: 44px; padding: 8px 0; }
+.gt-radio input { width: 22px; height: 22px; flex: none; margin-top: 1px; }
+.gt-block textarea { width: 100%; padding: 10px 12px; border: 1px solid #94a3b8; border-radius: 10px; font: inherit; resize: vertical; }
+.gt-picked { margin-top: 6px; padding: 10px 12px; background: #f8fafc; border-radius: 12px; }
+.gt-score { font-size: 2rem; font-weight: 700; color: var(--c-primary-dark); }
+.gt-note { margin: 4px 0 10px; }
+.gt-sec { margin-top: 16px; }
+.gt-sec h3 { font-size: 1rem; color: var(--c-primary-dark); margin-bottom: 6px; }
+.gt-weak { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.gt-weak li { padding: 10px 12px; border-left: 4px solid #f59e0b; background: #fffbeb; border-radius: 8px; }
+.gt-weak .t { font-weight: 600; }
+.gt-table { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+.gt-table th, .gt-table td { padding: 8px 10px; border-bottom: 1px solid var(--c-border); text-align: left; vertical-align: top; }
+.gt-table th { color: var(--c-muted); font-weight: 600; }
+.gt-wrap { overflow-x: auto; }
+@media (max-width: 600px) { .gt { padding-left: 16px; padding-right: 16px; } .gt-score { font-size: 1.75rem; } }

@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>AI 评分试验 - 家长/老师端</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/css/auth.css">
+  <link rel="stylesheet" href="/assets/css/supervisor.css">
+  <link rel="stylesheet" href="/assets/css/supervisor-grading.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="logo">FocusGo</span><span class="slogan">Focus. Steps. Progress.</span></div>
+      <div class="topbar-right">
+        <a class="btn" href="/supervisor">返回测试管理</a>
+        <span class="who" id="whoami"></span>
+        <button type="button" class="btn" id="logout-btn">退出登录</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="gt">
+    <h1>AI 评分试验</h1>
+    <p class="muted">从题库里选一道题，输入或上传一份考生的回答，AI 会按评分标准打分，并指出薄弱知识点和理由。这只是试验：结果不会保存，也不会计入任何学生的记录。每小时最多评 30 次。</p>
+
+    <section class="gt-block" aria-labelledby="s1">
+      <h2 id="s1">第 1 步：选题</h2>
+      <form id="filters" class="gt-filters" novalidate>
+        <div class="field"><label for="f-bank">题库</label><select id="f-bank"></select></div>
+        <div class="field"><label for="f-year">年度</label><select id="f-year"><option value="">全部</option></select></div>
+        <div class="field"><label for="f-type">类型</label><select id="f-type"><option value="">全部</option><option value="frq">FRQ</option><option value="mcq">选择题</option></select></div>
+        <div class="field"><label for="f-tag">知识点</label><select id="f-tag"><option value="">全部</option></select></div>
+      </form>
+      <p id="q-summary" class="status" role="status"></p>
+      <ul id="q-list" class="gt-list"></ul>
+      <div class="more-row"><button type="button" class="btn" id="q-more" hidden>加载更多</button></div>
+    </section>
+
+    <section class="gt-block" aria-labelledby="s2" id="step2" hidden>
+      <h2 id="s2">第 2 步：考生的回答</h2>
+      <div id="picked" class="gt-picked"></div>
+      <form id="answer-form" novalidate>
+        <fieldset id="mode-box">
+          <legend class="label">回答的形式</legend>
+          <label class="gt-radio"><input type="radio" name="mode" value="text" checked> 输入文字</label>
+          <label class="gt-radio"><input type="radio" name="mode" value="pdf"> 上传 PDF（可以是手写扫描件，能否识别取决于 AI 模型）</label>
+        </fieldset>
+        <div class="field" id="text-box"><label for="a-text" id="a-text-label">考生的回答</label><textarea id="a-text" rows="9" maxlength="20000"></textarea><span class="hint" id="a-text-hint"></span></div>
+        <div class="field" id="pdf-box" hidden><label for="a-pdf">考生回答的 PDF</label><input id="a-pdf" type="file" accept="application/pdf,.pdf"></div>
+        <div class="gt-actions"><button type="submit" class="btn primary" id="go">用 AI 评分</button></div>
+      </form>
+      <p id="msg" class="status" role="status"></p>
+    </section>
+
+    <section class="gt-block" aria-labelledby="s3" id="result" hidden>
+      <h2 id="s3">评分结果</h2>
+      <div id="result-body"></div>
+    </section>
+  </main>
+
+  <script src="/assets/js/page-common.js"></script>
+  <script src="/assets/js/supervisor-grading.js"></script>
+  <script src="/assets/js/note-fab.js"></script>
+</body>
+</html>

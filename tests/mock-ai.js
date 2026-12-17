@@ -80,6 +80,16 @@ function bankOrganizeJson(allText) {
   for (const f of lines) if (!used.has(f.i)) ignored.push(f.i);
   return JSON.stringify({ questions, answer_keys: keys, ignored });
 }
+// 3) 家长端“AI 评分试验”（<knowledge_point_list_of_this_question>）：回答里的 GSCORE=7 指定得分（默认 6）；GINVENT 额外编造一个知识点；选择题（<result>）返回 0 分由程序计算
+function bankGradeJson(allText) {
+  const tags = (/<knowledge_point_list_of_this_question>\n([\s\S]*?)\n<\/knowledge_point_list_of_this_question>/.exec(allText) || [, ""])[1].split("\n").filter((x) => x && x !== "(none)");
+  const weak = tags.slice(0, 2).map((t) => ({ tag: t, reason: `模拟理由：回答里没有体现 ${t}` }));
+  if (allText.includes("GINVENT")) weak.push({ tag: "Invented topic", reason: "x" });
+  if (allText.includes("<result>")) return JSON.stringify({ score: 0, max_score: 0, feedback: "模拟：选择题分析。", criteria: [], weak_points: allText.includes("-> wrong") ? weak : [] });
+  const gm = /GSCORE=(\d+(?:\.\d+)?)/.exec(allText);
+  const am = /max score \(admin\): (\d+)/.exec(allText);
+  return JSON.stringify({ score: gm ? Number(gm[1]) : 6, max_score: am ? Number(am[1]) : 9, feedback: "模拟：整体回答基本完整。", criteria: [{ point: "写出实验变量", earned: 1, max: 1, comment: "写到了" }, { point: "解释结果", earned: 0, max: 2, comment: "没有解释" }], weak_points: weak });
+}
 // 2) 分析一道题（<knowledge_point_list>）：文档文字里的标记 TAGS=4.3,6.4（知识点编号）、ANSWER=C（PDF 里找得到答案）、MAX=8（满分）、NOTAGS、INVENT（编造知识点）、ANALYZEFAIL（返回 500）
 function bankAnalyzeJson(allText, docsText) {
   const hint = (k) => (new RegExp("^" + k + ": (.*)$", "m").exec(allText) || [, ""])[1].trim();
@@ -201,6 +211,7 @@ function chatReply(req, res, body, cfg) {
   if (allText.includes("WRITING_ROUND")) return reply(res, 200, done({ content: writingJson(allText) }), delay);
   if (allText.includes("<daily_question_data>")) return reply(res, 200, done({ content: analysisJson(allText) }), delay);
   if (allText.includes("<zip_files>")) return reply(res, 200, done({ content: bankOrganizeJson(allText) }), delay);
+  if (allText.includes("<knowledge_point_list_of_this_question>")) return reply(res, 200, done({ content: bankGradeJson(allText) }), delay);
   if (allText.includes("<knowledge_point_list>")) {
     if (docsOf(sum.blocks).includes("ANALYZEFAIL")) return reply(res, 500, { error: { message: "internal" } });
     return reply(res, 200, done({ content: bankAnalyzeJson(allText, docsOf(sum.blocks)) }), delay);
@@ -251,6 +262,7 @@ http.createServer((req, res) => {
     if (allText.includes("WRITING_ROUND")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: writingJson(allText) }] }), delay);
     if (allText.includes("<daily_question_data>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: analysisJson(allText) }] }), delay);
     if (allText.includes("<zip_files>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankOrganizeJson(allText) }] }), delay);
+    if (allText.includes("<knowledge_point_list_of_this_question>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankGradeJson(allText) }] }), delay);
     if (allText.includes("<knowledge_point_list>")) {
       if (docsOf(sum.blocks).includes("ANALYZEFAIL")) return reply(res, 500, err("api_error", "internal"));
       return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankAnalyzeJson(allText, docsOf(sum.blocks)) }] }), delay);

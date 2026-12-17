@@ -13,6 +13,7 @@ const ai = require('./ai');
 const subjects = require('./subjects');
 const writing = require('./routes-supervisor-writing');
 const dailyQ = require('./routes-supervisor-daily');
+const supBank = require('./routes-supervisor-bank');
 
 const TEXT_MAX = 64;
 const DURATION_MIN = 5;
@@ -469,6 +470,7 @@ module.exports = async function supervisorApi(req, res, pathname, ctx) {
   let r;
   if (pathname.startsWith('/api/supervisor/writing/')) return writing.handle(req, res, pathname, ctx);
   if (pathname.startsWith('/api/supervisor/daily/')) return dailyQ.handle(req, res, pathname, ctx);
+  if (pathname.startsWith('/api/supervisor/bank/')) return supBank(req, res, pathname, ctx);
   if (pathname === '/api/supervisor/students' && req.method === 'GET') return listStudents(res, ctx);
   if ((r = m(/^\/api\/supervisor\/students\/([^/]+)\/assessments$/)) && req.method === 'GET') return listAssessments(res, ctx, r[1]);
   if (pathname === '/api/supervisor/assessments' && req.method === 'POST') return createAssessments(req, res, ctx);
