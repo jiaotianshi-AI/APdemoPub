@@ -67,4 +67,20 @@ async function makeWritingStudent({ prompts = ["My best day", "My pet", "A trip 
   prompts.forEach((t, i) => ins.run(u.id, t, i === 0 ? "Who, where, why?" : null, new Date().toISOString()));
   return u;
 }
-module.exports = Object.assign(module.exports, { makeWritingStudent, makeUser, linkSupervisor, loginCtx, pdf, textPdf, uploadPdf, gradeAll });
+// 直接往数据库里放一个题库和几道已分析完成的题（题号 = 文件名去掉 .pdf；FRQ，年度 2031；rubric=true 时附带评分标准 PDF）
+function seedBank(names, { rubric = false, type = "frq" } = {}) {
+  const { db } = require("../server/db");
+  const files = require("../server/files");
+  const now = new Date().toISOString();
+  const bankName = uid("bank");
+  const bankId = Number(db.prepare("INSERT INTO bq_banks (name, subject, tags, created_by, created_at) VALUES (?, 'AP Biology', '[]', 'test', ?)").run(bankName, now).lastInsertRowid);
+  const questions = names.map((n) => {
+    const fid = files.saveBuffer(pdf(n), n, null);
+    const rid = rubric ? files.saveBuffer(pdf("rubric " + n), "rubric-" + n, null) : null;
+    const number = n.replace(/\.pdf$/i, "");
+    const id = Number(db.prepare("INSERT INTO bq_questions (bank_id, year, number, qtype, question_file_id, rubric_file_id, tags, answer_key, max_score, status, created_at, updated_at) VALUES (?, 2031, ?, ?, ?, ?, '[]', ?, 8, 'done', ?, ?)").run(bankId, number, type, fid, rid, type === "mcq" ? "A" : "", now, now).lastInsertRowid);
+    return { id, number, fileId: fid, rubricId: rid, name: n };
+  });
+  return { bankId, bankName, questions };
+}
+module.exports = Object.assign(module.exports, { seedBank, makeWritingStudent, makeUser, linkSupervisor, loginCtx, pdf, textPdf, uploadPdf, gradeAll });

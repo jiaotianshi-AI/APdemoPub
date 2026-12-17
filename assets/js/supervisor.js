@@ -108,32 +108,27 @@
     openDialog($("confirm-dialog"));
   }
 
-  /* ---------- 文件列表（上传 PDF） ---------- */
-  function fileList(host, initial, label) {
+  /* ---------- 题目清单（从题库挑选；旧测试里已上传的 PDF 仍可保留） ---------- */
+  var bankCache = null;
+  function typeLabel(t) { return t === "mcq" ? "选择题" : "FRQ"; }
+  function bankItemName(q, k, n) {
+    return (q.year || "年度未知") + " " + (q.number ? "第 " + q.number + " 题" : "题号未知") + " " + typeLabel(q.type) + (n > 1 ? "（第 " + (k + 1) + "/" + n + " 个 PDF）" : "");
+  }
+  function fileList(host, initial) {
     clear(host);
-    var items = initial.map(function (f) { return { id: f.id, name: f.name, size: f.size, weight: f.weight || 1 }; });
-    var uploading = 0;
+    var items = initial.map(function (f) { return { id: f.id, name: f.name, size: f.size, weight: f.weight || 1, bank: !!f.bank }; });
     var ul = el("ul", "file-list");
-    var picker = el("label", "picker-btn", "＋");
-    picker.title = "添加 PDF";
-    var input = el("input");
-    input.type = "file";
-    input.accept = "application/pdf,.pdf";
-    input.multiple = true;
-    input.setAttribute("aria-label", "选择" + label);
-    picker.appendChild(input);
-    var wrap = el("div", "picker");
-    wrap.appendChild(picker);
     var note = el("p", "upload-note");
     note.setAttribute("role", "status");
+    var pick = { banks: [], questions: [], total: 0 };
 
     function render() {
       clear(ul);
-      if (!items.length) ul.appendChild(el("li", "muted", "还没有文件。"));
+      if (!items.length) ul.appendChild(el("li", "muted", "还没有题目，请从下面的题库里挑选。"));
       items.forEach(function (f, i) {
         var li = el("li", "file-item");
-        var fn = el("span", "fname", "Q" + (i + 1) + "　" + shortName(f.name));
-        fn.title = f.name + "（" + fmtSize(f.size) + "）";
+        var fn = el("span", "fname", "Q" + (i + 1) + "　" + (f.bank ? f.name : shortName(f.name)));
+        fn.title = f.bank ? f.name : f.name + (f.size ? "（" + fmtSize(f.size) + "）" : "");
         li.appendChild(fn);
         var wl = el("label", "weight-label", "权重");
         var wi = el("input");
@@ -152,44 +147,100 @@
         rm.type = "button";
         rm.title = "移除";
         rm.setAttribute("aria-label", "移除 " + f.name);
-        rm.addEventListener("click", function () { items.splice(i, 1); render(); });
+        rm.addEventListener("click", function () { items.splice(i, 1); render(); drawPick(); });
         li.appendChild(rm);
         ul.appendChild(li);
       });
     }
 
-    function uploadOne(file) {
-      if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") return Promise.reject(new Error("“" + file.name + "”不是 PDF 文件。"));
-      if (file.size > MAX_BYTES) return Promise.reject(new Error("“" + file.name + "”超过 20MB。"));
-      if (items.length >= MAX_FILES) return Promise.reject(new Error("最多 " + MAX_FILES + " 个文件。"));
-      note.textContent = "正在上传 " + file.name + " …";
-      return request("POST", "/api/supervisor/files", undefined, { "Content-Type": "application/pdf", "X-File-Name": encodeURIComponent(file.name) }, file)
-        .then(function (data) { items.push({ id: data.file.id, name: data.file.name, size: data.file.size, weight: 1 }); render(); });
+    /* 题库选题区 */
+    var det = el("details", "bank-pick");
+    det.appendChild(el("summary", "", "从题库选题"));
+    var inner = el("div", "bank-pick-body");
+    function sel(id, label) {
+      var f = el("div", "field"); var l = el("label", "", label); l.setAttribute("for", id);
+      var s = el("select"); s.id = id; f.appendChild(l); f.appendChild(s); return { box: f, sel: s };
     }
+    var fb = sel("bp-bank", "题库"), fy = sel("bp-year", "年度"), ft = sel("bp-type", "类型"), fg = sel("bp-tag", "知识点");
+    var filters = el("div", "bank-filters");
+    [fb, fy, ft, fg].forEach(function (x) { filters.appendChild(x.box); });
+    function opt(select, value, text) { var o = el("option", "", text); o.value = value; select.appendChild(o); }
+    opt(ft.sel, "", "全部"); opt(ft.sel, "frq", "FRQ"); opt(ft.sel, "mcq", "选择题");
+    var sum = el("p", "upload-note"); sum.setAttribute("role", "status");
+    var qul = el("ul", "bank-list");
+    var more = el("button", "btn", "加载更多"); more.type = "button"; more.hidden = true;
+    inner.appendChild(filters); inner.appendChild(sum); inner.appendChild(qul); inner.appendChild(more);
+    det.appendChild(inner);
 
-    input.addEventListener("change", function () {
-      var list = Array.prototype.slice.call(input.files || []);
-      input.value = "";
-      if (!list.length) return;
-      uploading += 1;
-      var errors = [];
-      list.reduce(function (p, f) {
-        return p.then(function () { return uploadOne(f); }).catch(function (e) { errors.push(e.message); });
-      }, Promise.resolve()).then(function () {
-        uploading -= 1;
-        note.textContent = errors.length ? errors.join(" ") : "";
-        note.className = "upload-note" + (errors.length ? " msg error" : "");
+    function curBank() { var id = Number(fb.sel.value); return pick.banks.filter(function (b) { return b.id === id; })[0]; }
+    function has(id) { return items.some(function (f) { return f.id === id; }); }
+    function drawTags() { clear(fg.sel); opt(fg.sel, "", "全部"); var b = curBank(); (b ? b.tags : []).forEach(function (t) { opt(fg.sel, t, t); }); }
+    function loadBanks() {
+      sum.textContent = "加载中…";
+      return api("GET", "/api/supervisor/bank/banks").then(function (d) {
+        pick.banks = d.banks; clear(fb.sel);
+        d.banks.forEach(function (b) { opt(fb.sel, String(b.id), b.name + "（" + b.count + " 道题）"); });
+        if (!d.banks.length) { sum.textContent = "题库里还没有题目，请联系管理员先导入。"; clear(qul); return; }
+        drawTags(); return loadQs(true);
+      }).catch(function (e) { sum.textContent = e.message; });
+    }
+    function loadQs(reset) {
+      var b = curBank(); if (!b) return Promise.resolve();
+      var p = new URLSearchParams(); p.set("limit", "30"); p.set("offset", reset ? "0" : String(pick.questions.length));
+      [["year", fy.sel], ["type", ft.sel], ["tag", fg.sel]].forEach(function (x) { if (x[1].value) p.set(x[0], x[1].value); });
+      return api("GET", "/api/supervisor/bank/banks/" + b.id + "/questions?" + p.toString()).then(function (d) {
+        pick.total = d.total; pick.questions = reset ? d.questions : pick.questions.concat(d.questions);
+        var cur = fy.sel.value; clear(fy.sel); opt(fy.sel, "", "全部"); d.years.forEach(function (y) { opt(fy.sel, String(y), String(y)); }); fy.sel.value = cur;
+        drawPick();
+      }).catch(function (e) { sum.textContent = e.message; });
+    }
+    function drawPick() {
+      clear(qul);
+      pick.questions.forEach(function (q) {
+        var li = el("li", "bank-q");
+        var info = el("div", "bank-q-info");
+        info.appendChild(el("strong", "", "#" + q.id + "　" + (q.year || "年度未知") + " · " + (q.number ? "第 " + q.number + " 题" : "题号未知") + " · " + typeLabel(q.type)));
+        var bits = [];
+        if (q.partCount > 1) bits.push(q.partCount + " 个小问");
+        if (q.type === "frq") bits.push(q.hasRubric ? "有评分标准" : "无评分标准");
+        if (q.tags.length) bits.push(q.tags.join("、"));
+        if (bits.length) info.appendChild(el("span", "bank-q-meta", bits.join(" · ")));
+        li.appendChild(info);
+        var act = el("div", "bank-q-act");
+        q.questionFileIds.forEach(function (id, i) {
+          var a = el("a", "btn", "看题" + (i ? " " + (i + 1) : "")); a.href = "/api/supervisor/bank/files/" + id; a.target = "_blank"; a.rel = "noopener noreferrer";
+          a.setAttribute("aria-label", "看题目 PDF：#" + q.id + (i ? "（第 " + (i + 1) + " 个）" : "")); act.appendChild(a);
+        });
+        var all = q.questionFileIds.every(has);
+        var add = el("button", all ? "btn" : "btn primary", all ? "已加入" : "加入"); add.type = "button";
+        add.setAttribute("aria-label", (all ? "已加入 #" : "加入 #") + q.id);
+        add.disabled = all;
+        add.addEventListener("click", function () {
+          note.textContent = ""; note.className = "upload-note";
+          var fresh = q.questionFileIds.filter(function (id) { return !has(id); });
+          if (items.length + fresh.length > MAX_FILES) { note.textContent = "一次测试最多 " + MAX_FILES + " 个题目文件。"; note.className = "upload-note msg error"; return; }
+          fresh.forEach(function (id) { var k = q.questionFileIds.indexOf(id); items.push({ id: id, name: bankItemName(q, k, q.questionFileIds.length), size: 0, weight: 1, bank: true }); });
+          render(); drawPick();
+        });
+        act.appendChild(add); li.appendChild(act); qul.appendChild(li);
       });
-    });
+      more.hidden = pick.questions.length >= pick.total;
+      sum.textContent = pick.total ? "共 " + pick.total + " 道题，已显示 " + pick.questions.length + " 道。" : (pick.banks.length ? "没有符合条件的题目。" : sum.textContent);
+    }
+    fb.sel.addEventListener("change", function () { fy.sel.value = ""; fg.sel.value = ""; drawTags(); loadQs(true); });
+    [fy.sel, ft.sel, fg.sel].forEach(function (x) { x.addEventListener("change", function () { loadQs(true); }); });
+    more.addEventListener("click", function () { loadQs(false); });
+    det.addEventListener("toggle", function () { if (det.open) loadBanks(); });   // 每次展开都重新读取，能看到管理员刚导入或修改的题
 
     host.appendChild(ul);
-    host.appendChild(wrap);
     host.appendChild(note);
+    host.appendChild(det);
     render();
     return {
       ids: function () { return items.map(function (f) { return f.id; }); },
       weights: function () { return items.map(function (f) { return f.weight; }); },
-      busy: function () { return uploading > 0; }
+      busy: function () { return false; },
+      open: function () { det.open = true; }
     };
   }
 
@@ -889,7 +940,7 @@
       targetBox(state.currentId);
       var cur = currentStudent();
       if (cur && cur.subject) $("t-subject").value = cur.subject;
-      testForm.files = fileList($("q-files"), [], "题目 PDF");
+      testForm.files = fileList($("q-files"), []);
     } else {
       clear(box);
       var s = currentStudent();
@@ -900,7 +951,7 @@
       $("t-duration").value = String(a.durationMinutes);
       $("t-subject").value = a.subject;
       $("t-unit").value = a.unit;
-      testForm.files = fileList($("q-files"), a.questionFiles, "题目 PDF");
+      testForm.files = fileList($("q-files"), a.questionFiles);
     }
     refreshTzNotice();
     openDialog($("test-dialog"));
@@ -924,7 +975,7 @@
     if (!unit) return showMsg("test-error", "请填写测试单元。");
     if (testForm.files.busy()) return showMsg("test-error", "文件还在上传，请稍等。");
     var fileIds = testForm.files.ids();
-    if (!fileIds.length) return showMsg("test-error", "请至少上传一个题目 PDF。");
+    if (!fileIds.length) return showMsg("test-error", "请至少从题库选一道题。");
     var weights = testForm.files.weights();
     if (weights.some(function (w) { return !Number.isInteger(w) || w < 1 || w > 100; })) return showMsg("test-error", "每道题的权重必须是 1–100 的整数。");
 

@@ -485,3 +485,32 @@ test("权重：移除题目时一并清除；新增题目默认 1；重测复制
   expect(db.prepare("SELECT COUNT(*) AS n FROM question_weights WHERE assessment_id = ?").get(b.id).n).toBe(0);
   await ctx.dispose();
 });
+
+test("新建测试：题目可以直接用题库里的题（不用上传）；停用的题不能用；FRQ 的官方评分标准自动成为判分标准；学生能打开题目但看不到评分标准", async ({ playwright, baseURL }) => {
+  const { seedBank } = require("./helpers");
+  const { db } = require("../server/db");
+  const { students, ctx } = await setup(playwright, baseURL, 1);
+  const b = seedBank(["f1.pdf", "f2.pdf"], { rubric: true });
+  const m = seedBank(["m1.pdf"], { type: "mcq" });
+  const [q1, q2] = b.questions;
+  const made = await create(ctx, [students[0].id], [q1.fileId, q2.fileId, m.questions[0].fileId]);
+  const a = made[0];
+  expect(a.questionFiles.map((f) => f.id)).toEqual([q1.fileId, q2.fileId, m.questions[0].fileId]);
+  expect(a.questionFiles.map((f) => (f.rubricFile ? f.rubricFile.id : null))).toEqual([q1.rubricId, q2.rubricId, null]);   // 选择题的“评分标准”（年度答案表）不会自动挂上
+  // 督导者能打开这些题目和评分标准；学生能打开题目，但打不开评分标准
+  expect((await ctx.get(`/api/supervisor/files/${q1.fileId}`)).status()).toBe(200);
+  expect((await ctx.get(`/api/supervisor/files/${q1.rubricId}`)).status()).toBe(200);
+  const tctx = await loginCtx(playwright, baseURL, students[0].username);
+  const sa = (await (await tctx.get("/api/student/assessments")).json()).assessments.find((x) => x.id === a.id);
+  expect(sa).toBeTruthy();
+  expect((await tctx.get(`/api/student/files/${q1.rubricId}`)).status()).toBe(404);   // 评分标准学生看不到
+  // 停用后，不能再用来新建测试；已建好的测试不受影响
+  const off = seedBank(["off.pdf"]).questions[0];
+  db.prepare("UPDATE bq_questions SET enabled = 0 WHERE id = ?").run(off.id);
+  const bad = await ctx.post("/api/supervisor/assessments", { headers: H, data: createBody([students[0].id], [off.fileId]) });
+  expect(bad.status()).toBe(422);
+  expect((await bad.json()).message).toContain("题库");
+  const still = (await (await ctx.get(`/api/supervisor/students/${students[0].id}/assessments`)).json()).assessments[0];
+  expect(still.questionFiles).toHaveLength(3);
+  await ctx.dispose();
+});

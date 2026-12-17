@@ -1,7 +1,7 @@
 // /supervisor 页面界面测试
 const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
-const { ANON, H, uid, PASSWORD, makeUser, linkSupervisor, pdf } = require("./helpers");
+const { ANON, H, uid, PASSWORD, makeUser, linkSupervisor, pdf, seedBank } = require("./helpers");
 
 test.use({ storageState: ANON, viewport: { width: 1180, height: 820 } });
 
@@ -34,10 +34,19 @@ async function fillTest(page, { date = "2031-03-15", time = "15:00", start = "20
   await page.fill("#t-start", start);
   await page.fill("#t-subject", subject);
   await page.fill("#t-unit", unit);
-  if (files.length) {
-    await page.locator("#q-files input[type=file]").setInputFiles(files.map(file));
-    for (const f of files) await expect(page.locator("#q-files .file-item", { hasText: shortName(f) })).toBeVisible();
+  if (files.length) await pickFromBank(page, files);
+}
+// 题目现在从题库里挑：为每个名字在数据库里放一道题（题号 = 名字去掉 .pdf），再在页面上点“加入”
+const qLabel = (name) => "2031 第 " + name.replace(/\.pdf$/i, "") + " 题 FRQ";
+async function pickFromBank(page, names, opts) {
+  const b = seedBank(names, opts);
+  await page.locator("#q-files summary").click();
+  await page.locator("#bp-bank").selectOption(String(b.bankId));
+  for (const q of b.questions) {
+    await page.getByRole("button", { name: "加入 #" + q.id, exact: true }).click();
+    await expect(page.locator("#q-files .file-item", { hasText: qLabel(q.name) })).toBeVisible();
   }
+  return b;
 }
 // 人工评分：横向 1–5 单选标签；v 为空字符串 = 清除
 async function setScore(page, i, v) {
@@ -125,7 +134,7 @@ test("新建测试：选“所有学生”，每个学生各得一条；字段�
   await expect(card(page, unit)).toHaveCount(1);
 });
 
-test("新建测试的校验提示；只接受 PDF", async ({ page }) => {
+test("新建测试的校验提示", async ({ page }) => {
   await setup(page, 1);
   await page.click("#new-btn");
   await page.locator("#target-box .check:not(.all) input").uncheck();
@@ -145,14 +154,10 @@ test("新建测试的校验提示；只接受 PDF", async ({ page }) => {
   await expect(page.locator("#test-error")).toContainText("测试单元");
   await page.fill("#t-unit", "Unit 1");
   await page.click("#test-submit");
-  await expect(page.locator("#test-error")).toContainText("至少上传一个题目 PDF");
+  await expect(page.locator("#test-error")).toContainText("至少从题库选一道题");
 
-  await page.locator("#q-files input[type=file]").setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("hello") });
-  await expect(page.locator("#q-files .upload-note")).toContainText("不是 PDF");
-  await page.locator("#q-files input[type=file]").setInputFiles({ name: "fake.pdf", mimeType: "application/pdf", buffer: Buffer.from("not really a pdf") });
-  await expect(page.locator("#q-files .upload-note")).toContainText("不是有效的 PDF");
   await page.fill("#t-start", "2031-04-01"); // 晚于测试日
-  await page.locator("#q-files input[type=file]").setInputFiles(file("ok.pdf"));
+  await pickFromBank(page, ["ok.pdf"]);
   await expect(page.locator("#q-files .file-item")).toHaveCount(1);
   await page.click("#test-submit");
   await expect(page.locator("#test-error")).toContainText("不能晚于测试日期");
@@ -175,7 +180,7 @@ test("修改待测试：改时间、单元，增删题目文件；删除要确�
   await page.fill("#t-date", "2031-03-22");
   await page.fill("#t-time", "10:30");
   await page.fill("#t-unit", unit + "b");
-  await page.locator("#q-files input[type=file]").setInputFiles(file("b.pdf"));
+  await pickFromBank(page, ["b.pdf"]);
   await expect(page.locator("#q-files .file-item")).toHaveCount(2);
   await page.getByRole("button", { name: "移除 a.pdf" }).click();
   await page.click("#test-submit");
@@ -665,16 +670,18 @@ test("督导者页：折叠的展开状态在重新加载列表（如保存评�
   await expect(toggle).toHaveAttribute("aria-expanded", "false");
 });
 
-test("修改测试页：题目清单的文件名缩略为“前 3 个字符 + * + 后 5 个字符”，不显示文件大小", async ({ page }) => {
+test("修改测试页：题目清单里的文件名缩略为“前 3 个字符 + * + 后 5 个字符”，不显示文件大小；题库选题显示“年度 第几题 类型”", async ({ page }) => {
   await setup(page, 1);
   const unit = "Unit " + uid("n");
-  await page.click("#new-btn");
-  await fillTest(page, { unit, files: ["AP_Bio_2021_FRQ_Q1.pdf", "短名.pdf"] });
+  await createVia(page, unit, { files: ["AP_Bio_2021_FRQ_Q1.pdf", "短名.pdf"] });
+  await card(page, unit).getByRole("button", { name: /^修改：/ }).click();
   const items = page.locator("#q-files .file-item .fname");
   await expect(items.nth(0)).toHaveText("Q1　AP_*1.pdf");
   await expect(items.nth(1)).toHaveText("Q2　短名.pdf"); // 不超过 8 个字符：完整显示
   await expect(items.nth(0)).toHaveAttribute("title", /^AP_Bio_2021_FRQ_Q1\.pdf（\d+ KB）$/); // 鼠标悬停可看全名
   await expect(page.locator("#q-files")).not.toContainText("KB");
+  await pickFromBank(page, ["新题.pdf"]);
+  await expect(items.nth(2)).toHaveText("Q3　" + qLabel("新题.pdf"));   // 题库来的题显示完整的“年度 第几题 类型”
 });
 
 test("答题与评分页：回答 PDF / 判分标准 / 题目的文件名也缩略显示", async ({ page }) => {
@@ -704,16 +711,18 @@ test("家长端主页面：测试卡片里的题目、回答 PDF 文件名缩略
   await expect(c.locator(".q-row:not(.q-head)").first()).toContainText("Stu*l.pdf");
 });
 
-test("修改测试页：“添加 PDF”和“移除”简化为“＋”和“－”（仍有无障碍名称）", async ({ page }) => {
+test("新建测试页：题目只能从题库选，没有上传按钮；“移除”简化为“－”（仍有无障碍名称）；已加入的题不能重复加入", async ({ page }) => {
   await setup(page, 1);
   await page.click("#new-btn");
-  await expect(page.locator("#q-files .picker-btn")).toHaveText("＋");
-  await expect(page.locator("#q-files .picker-btn")).toHaveAttribute("title", "添加 PDF");
-  await page.locator("#q-files input[type=file]").setInputFiles([file("a.pdf")]);
-  const rm = page.getByRole("button", { name: "移除 a.pdf" });
+  await expect(page.locator("#q-files input[type=file]")).toHaveCount(0);
+  await expect(page.locator("#q-files")).toContainText("还没有题目");
+  const b = await pickFromBank(page, ["a.pdf"]);
+  await expect(page.getByRole("button", { name: "已加入 #" + b.questions[0].id, exact: true })).toBeDisabled();
+  const rm = page.getByRole("button", { name: "移除 " + qLabel("a.pdf") });
   await expect(rm).toHaveText("－");
   await rm.click();
   await expect(page.locator("#q-files .file-item")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "加入 #" + b.questions[0].id, exact: true })).toBeEnabled();
 });
 
 test("答题与评分页：回答 PDF / 判分标准的上传、替换、移除按钮简化为“＋”和“－”", async ({ page }) => {
@@ -917,4 +926,23 @@ test("督导者页：将来的/进行中/过往的测试折叠后都是四项（
   await page.setViewportSize({ width: 390, height: 844 });
   const sw = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
   expect(sw[0]).toBeLessThanOrEqual(sw[1]);
+});
+
+test("新建测试：题库选题区——筛选、无障碍、手机宽度不出横向滚动", async ({ page }) => {
+  await setup(page, 1);
+  await page.click("#new-btn");
+  const b = seedBank(["x1.pdf", "x2.pdf"]);
+  await page.locator("#q-files summary").click();
+  await page.locator("#bp-bank").selectOption(String(b.bankId));
+  await expect(page.locator("#q-files .bank-q")).toHaveCount(2);
+  await page.locator("#bp-type").selectOption("mcq");
+  await expect(page.locator("#q-files .bank-q")).toHaveCount(0);
+  await page.locator("#bp-type").selectOption("");
+  await expect(page.locator("#q-files .bank-q")).toHaveCount(2);
+  await expect(page.locator("#q-files .bank-q").first().getByRole("link", { name: /看题目 PDF/ })).toHaveAttribute("href", /\/api\/supervisor\/bank\/files\/\d+/);
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.map((v) => v.id + ": " + v.nodes.map((n) => n.html.slice(0, 80)).join(" | "))).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 800 });
+  expect(await page.evaluate(() => document.getElementById("test-dialog").scrollWidth <= document.getElementById("test-dialog").clientWidth + 1)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

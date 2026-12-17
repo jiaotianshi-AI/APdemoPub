@@ -485,7 +485,7 @@ if (startVersion < 15) db.exec('PRAGMA user_version = 15');
 // 16 = 年度答案文件适用的题型（选择题答案表 / FRQ 评分标准或答案 / 都适用）
 if (!db.prepare('PRAGMA table_info(bq_job_files)').all().some((c) => c.name === 'key_for')) db.exec("ALTER TABLE bq_job_files ADD COLUMN key_for TEXT NOT NULL DEFAULT 'mcq'");
 if (startVersion < 16) db.exec('PRAGMA user_version = 16');
-// 17 = 家长从题库组卷：测试、测试里的题、布置给的学生（学生作答在下一阶段）
+// 17 = （已弃用）曾用于独立的“题库测试”页面，现在改为直接在“新建测试”里从题库选题；这三张表不再使用，保留只是为了不改动已升级的数据库
 db.exec(`
 CREATE TABLE IF NOT EXISTS bq_tests (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

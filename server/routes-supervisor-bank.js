@@ -91,7 +91,6 @@ module.exports = async function handle(req, res, pathname, ctx) {
   const url = new URL(req.url, 'http://localhost');
   const M = req.method;
   let m;
-  if (pathname === '/api/supervisor/bank/tests' || pathname.startsWith('/api/supervisor/bank/tests/')) return require('./routes-supervisor-banktests')(req, res, pathname, ctx);
   if (pathname === '/api/supervisor/bank/banks' && M === 'GET') return listBanks(res);
   if ((m = /^\/api\/supervisor\/bank\/banks\/(\d+)\/questions$/.exec(pathname)) && M === 'GET') return listQuestions(res, Number(m[1]), url);
   if ((m = /^\/api\/supervisor\/bank\/files\/(\d+)$/.exec(pathname)) && (M === 'GET' || M === 'HEAD')) return sendFile(req, res, Number(m[1]));

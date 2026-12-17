@@ -68,6 +68,14 @@ function cleanStartDate(value, wall, tz) {
   if (String(value) > String(wall).slice(0, 10)) throw httpError(422, 'START_AFTER_TEST', '“本单元开始学习日期”不能晚于测试日期。');
   return { date: value, iso: t.iso };
 }
+const bankQuestionOfFile = db.prepare(`SELECT q.id FROM bq_questions q WHERE q.enabled = 1 AND q.status = 'done' AND (q.question_file_id = ?
+  OR EXISTS (SELECT 1 FROM bq_question_files bf WHERE bf.question_id = q.id AND bf.kind = 'question' AND bf.file_id = ?)) LIMIT 1`);
+// 题库里的 FRQ 自带官方评分标准时，自动作为这道题的判分标准（已手动设置的不覆盖；学生看不到）
+function attachBankRubrics(assessmentId, questionFileIds) {
+  const q = db.prepare("SELECT rubric_file_id FROM bq_questions WHERE question_file_id = ? AND qtype = 'frq' AND rubric_file_id IS NOT NULL AND enabled = 1 AND status = 'done'");
+  const ins = db.prepare('INSERT OR IGNORE INTO question_rubrics (assessment_id, question_file_id, file_id) VALUES (?, ?, ?)');
+  for (const qid of questionFileIds) { const r = q.get(qid); if (r) ins.run(assessmentId, qid, r.rubric_file_id); }
+}
 function cleanFileIds(value, ctx, role, { min }) {
   if (!Array.isArray(value)) throw httpError(422, 'INVALID_FILES', '文件列表格式不正确。');
   const ids = [];
@@ -76,7 +84,7 @@ function cleanFileIds(value, ctx, role, { min }) {
     if (!ids.includes(v)) ids.push(v);
   }
   if (ids.length > config.maxFilesPerRole) throw httpError(422, 'TOO_MANY_FILES', `每条测试的${role === 'question' ? '题目' : '答题'}文件最多 ${config.maxFilesPerRole} 个。`);
-  if (ids.length < min) throw httpError(422, 'NO_FILES', '请至少上传一个题目 PDF。');
+  if (ids.length < min) throw httpError(422, 'NO_FILES', '请至少从题库选一道题。');
   const get = db.prepare('SELECT * FROM files WHERE id = ?');
   const usedBy = db.prepare(`SELECT a.student_id FROM assessment_files af JOIN assessments a ON a.id = af.assessment_id WHERE af.file_id = ?
     UNION SELECT a.student_id FROM question_rubrics qr JOIN assessments a ON a.id = qr.assessment_id WHERE qr.file_id = ?`);
@@ -85,7 +93,9 @@ function cleanFileIds(value, ctx, role, { min }) {
     if (!f) throw httpError(422, 'INVALID_FILES', '有文件不存在，请重新上传。');
     const mine = f.uploaded_by === ctx.account.id;
     const visible = usedBy.all(id, id).some((r) => isLinked(ctx.account.id, r.student_id));
-    if (!mine && !visible) throw httpError(422, 'INVALID_FILES', '有文件不存在，请重新上传。');
+    // 题库里启用且分析完成的题目 PDF，家长可以直接用来出测试
+    const fromBank = role === 'question' && !!bankQuestionOfFile.get(id, id);
+    if (!mine && !visible && !fromBank) throw httpError(422, 'INVALID_FILES', '有题目已不在题库里或已停用，请重新选择。');
   }
   return ids;
 }
@@ -182,6 +192,7 @@ async function createAssessments(req, res, ctx) {
     for (const { stu, when, start } of per) {
       const id = Number(ins.run(stu.id, ctx.account.id, subject, unit, start.date, start.iso, when.wall, when.iso, stu.timezone, duration, now, now).lastInsertRowid);
       setFiles(id, 'question', questionIds);
+      attachBankRubrics(id, questionIds);
       questionIds.forEach((qid, i) => db.prepare('INSERT INTO question_weights (assessment_id, question_file_id, weight) VALUES (?, ?, ?)').run(id, qid, weights[i]));
       ids.push(id);
     }
@@ -283,6 +294,7 @@ async function updateAssessment(req, res, ctx, idText) {
     let gone = [];
     if (questionIds) {
       gone = gone.concat(setFiles(a.id, 'question', questionIds));
+      attachBankRubrics(a.id, questionIds);
       // 被移除的题目：它的回答 PDF 和评分一并清除
       const dropped = currentQuestionIds.filter((q) => !questionIds.includes(q));
       for (const q of dropped) {
