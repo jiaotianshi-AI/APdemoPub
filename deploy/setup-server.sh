@@ -54,10 +54,7 @@ systemctl restart apdemo.service
 systemctl enable --now apdemo-backup.timer
 
 echo "== 6/7 Caddy 配置 =="
-install -m 644 "$HERE/Caddyfile" /etc/caddy/Caddyfile
-caddy validate --config /etc/caddy/Caddyfile
-systemctl enable caddy
-systemctl restart caddy
+bash "$HERE/install-caddy.sh"   # 只写 /etc/caddy/conf.d/focus.caddy，不覆盖同一台服务器上其他站点的配置
 
 echo "== 7/7 防火墙与自动安全更新 =="
 ufw default deny incoming

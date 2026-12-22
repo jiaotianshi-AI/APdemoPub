@@ -290,3 +290,5 @@
 - **撤销上一版独立的“题库测试”页面**：上一版误解了需求，做了一个独立的 `/supervisor/bank-tests` 页面和接口，已删除（页面、接口、测试、顶部按钮）。数据库迁移 v17 创建的三张表（`bq_tests`、`bq_test_items`、`bq_test_students`）不再使用，保留只是为了不改动已升级的数据库，可以忽略。
 
 - **新建测试的“测试单元”默认值为 Review**：只在新建时预填，仍是可修改的文本框（保守决定：没有改成固定下拉，原来可以填任意单元，如 Unit 2）；修改已有测试时显示它原来的单元。没有数据库改动。
+
+- **Caddy 配置改为“每个站点一个文件”（为同一台服务器再放别的站点做准备）**：`/etc/caddy/Caddyfile` 主文件现在只有一行 `import /etc/caddy/conf.d/*.caddy`；focus 站点（和 apdemo 旧域名跳转）在 `deploy/focus.caddy`，安装到 `/etc/caddy/conf.d/focus.caddy`。新增 `deploy/install-caddy.sh`：先备份到 `/root/caddy-backup-时间`，写入 focus 文件，主文件只在还没有 import 时才换成新写法，`caddy validate` 通过才重载，失败自动恢复。`setup-server.sh` 改为调用它，`DEPLOY.md` 里旧的“直接覆盖主文件”命令已删除并补充了说明。保守决定：①脚本不会自动迁移 focus 以外的站点——旧主文件里如果还有别的站点块会打印警告，需要手动放到 `conf.d/`；②这套脚本用假 caddy/systemctl 在本地测过迁移、重复运行、不影响其他站点的文件、校验失败自动恢复；**没有在真实服务器上运行过**。没有数据库改动，应用代码不变。

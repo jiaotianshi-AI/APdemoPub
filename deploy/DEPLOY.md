@@ -84,9 +84,16 @@ cd ~/APdemoPub && git pull && sudo bash deploy/update.sh
 2. 更新程序：`cd ~/APdemoPub && git pull && sudo bash deploy/update.sh`。
 3. 更新 Caddy 配置并重载：
    ```bash
-   sudo install -m 644 ~/APdemoPub/deploy/Caddyfile /etc/caddy/Caddyfile
-   sudo caddy validate --config /etc/caddy/Caddyfile
-   sudo systemctl reload caddy
+   cd ~/APdemoPub && sudo bash deploy/install-caddy.sh
    ```
+   （脚本会先备份现有配置，把 focus 站点写到 `/etc/caddy/conf.d/focus.caddy`，检查通过才重载；检查失败自动恢复。）
 4. 用 `https://focus.locprof.com/` 登录；用旧域名访问会自动跳转（旧域名下的登录状态不会带过去，需要重新登录一次）。
 5. 数据库会自动升级（版本 7）：新增“科目列表”，现有学生账号里已有的科目会自动登记并归入 AP 自学板块。
+
+
+## Caddy 配置的结构（多个站点共用一台服务器）
+
+- `/etc/caddy/Caddyfile` 只有一行 `import /etc/caddy/conf.d/*.caddy`，不写任何站点。
+- 每个站点一个文件放在 `/etc/caddy/conf.d/`：focus 是 `focus.caddy`（来自本仓库的 `deploy/focus.caddy`），其他站点（如 golf）放自己的 `golf.caddy`。各站点只更新自己的文件，不会冲掉别人的。
+- 更新 focus 的 Caddy 配置：`cd ~/APdemoPub && sudo bash deploy/install-caddy.sh`（可重复运行；每次先备份到 `/root/caddy-backup-时间`）。
+- **不要再用 `install ... /etc/caddy/Caddyfile` 直接覆盖主文件**——旧文档里的这条命令已删除。
