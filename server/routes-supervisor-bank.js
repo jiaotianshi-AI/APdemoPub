@@ -47,7 +47,7 @@ function listQuestions(res, bankId, url) {
   const years = db.prepare("SELECT DISTINCT year FROM bq_questions WHERE bank_id = ? AND enabled = 1 AND status = 'done' AND year IS NOT NULL ORDER BY year DESC").all(bankId).map((r) => r.year);
   sendJson(res, 200, {
     total, years,
-    questions: rows.map((r) => { const v = bank.questionView(r); return { id: v.id, year: v.year, number: v.number, type: v.type, tags: v.tags, partCount: v.partCount, maxScore: v.maxScore, hasRubric: !!(v.rubricFileId && v.type === 'frq') || v.extraRubricFileIds.length > 0, answersKnown: v.type === 'mcq' ? v.answers.every((a) => a) : null, questionFileIds: [v.questionFileId, ...v.extraQuestionFileIds], rubricFileIds: v.type === 'frq' ? [v.rubricFileId, ...v.extraRubricFileIds].filter(Boolean) : [] }; })
+    questions: rows.map(grading.publicQuestion)
   });
 }
 

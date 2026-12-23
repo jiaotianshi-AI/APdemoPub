@@ -31,3 +31,6 @@
 .gt-table th { color: var(--c-muted); font-weight: 600; }
 .gt-wrap { overflow-x: auto; }
 @media (max-width: 600px) { .gt { padding-left: 16px; padding-right: 16px; } .gt-score { font-size: 1.75rem; } }
+
+.gt-rec { margin-top: 10px; }
+.gt-rec h4 { font-size: 0.9375rem; color: var(--c-primary-dark); margin: 0 0 4px; }

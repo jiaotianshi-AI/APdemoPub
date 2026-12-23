@@ -123,37 +123,69 @@
       .then(function () { $("go").disabled = false; });
   });
 
-  /* ---------- 结果 ---------- */
+  /* ---------- 结果（整块用英文显示） ---------- */
   function sec(title) { var s = el("div", "gt-sec"); s.appendChild(el("h3", "", title)); return s; }
+  function table(heads, rows) {
+    var t = el("table", "gt-table"), th = el("thead"), tr = el("tr");
+    heads.forEach(function (c) { var h = el("th", "", c); h.scope = "col"; tr.appendChild(h); }); th.appendChild(tr); t.appendChild(th);
+    var tb = el("tbody"); rows.forEach(function (r) { var row = el("tr"); r.forEach(function (c) { row.appendChild(el("td", "", String(c))); }); tb.appendChild(row); });
+    t.appendChild(tb); var w = el("div", "gt-wrap"); w.appendChild(t); return w;
+  }
+  function qName(q) { return "#" + q.id + "  " + (q.year || "Year unknown") + " · " + (q.number ? "Q" + q.number : "Number unknown") + " · " + (q.type === "mcq" ? "Multiple choice" : "FRQ"); }
   function showResult(r) {
     var body = $("result-body"); clear(body);
+    body.setAttribute("lang", "en");
     $("result").hidden = false;
     var score = el("div", "gt-score", r.maxScore ? r.score + " / " + r.maxScore : String(r.score));
-    score.setAttribute("aria-label", "得分 " + r.score + (r.maxScore ? "，满分 " + r.maxScore : ""));
+    score.setAttribute("aria-label", "Score " + r.score + (r.maxScore ? " out of " + r.maxScore : ""));
     body.appendChild(score);
-    body.appendChild(el("p", "muted gt-note", r.kind === "mcq" ? "选择题：按标准答案判对错。" : (r.official ? "按官方评分标准打分。" : "无官方评分标准，仅供参考（AI 按自己对 AP 评分方式的理解打分）。") + (r.maxScore ? "" : " 满分未知。")));
-    if (r.feedback) { var s0 = sec("总体评价"); s0.appendChild(el("p", "", r.feedback)); body.appendChild(s0); }
+    body.appendChild(el("p", "muted gt-note", r.kind === "mcq" ? "Multiple choice: graded by the program against the answer key." : (r.official ? "Graded by the official scoring guideline." : "No official scoring guideline: for reference only (the AI graded by its own understanding of AP scoring).") + (r.maxScore ? "" : " Maximum score unknown.")));
+    if (r.feedback) { var s0 = sec("Overall feedback"); s0.appendChild(el("p", "", r.feedback)); body.appendChild(s0); }
     if (r.parts && r.parts.length) {
-      var s1 = sec("每个小问"); var t = el("table", "gt-table"), th = el("thead"), tr = el("tr");
-      ["小问", "考生选择", "正确答案", "结果"].forEach(function (c) { var h = el("th", "", c); h.scope = "col"; tr.appendChild(h); }); th.appendChild(tr); t.appendChild(th);
-      var tb = el("tbody"); r.parts.forEach(function (p) { var row = el("tr"); [p.part, p.given, p.correct, p.right ? "正确" : "错误"].forEach(function (c) { row.appendChild(el("td", "", String(c))); }); tb.appendChild(row); });
-      t.appendChild(tb); var w = el("div", "gt-wrap"); w.appendChild(t); s1.appendChild(w); body.appendChild(s1);
+      var s1 = sec("Each sub-question");
+      s1.appendChild(table(["Sub-question", "Student's choice", "Correct answer", "Result"], r.parts.map(function (p) { return [p.part, p.given, p.correct, p.right ? "Correct" : "Wrong"]; })));
+      body.appendChild(s1);
     }
     if (r.criteria && r.criteria.length) {
-      var s2 = sec("按得分点"); var t2 = el("table", "gt-table"), th2 = el("thead"), tr2 = el("tr");
-      ["得分点", "得分", "说明"].forEach(function (c) { var h = el("th", "", c); h.scope = "col"; tr2.appendChild(h); }); th2.appendChild(tr2); t2.appendChild(th2);
-      var tb2 = el("tbody"); r.criteria.forEach(function (c) { var row = el("tr"); [c.point, c.earned + " / " + c.max, c.comment].forEach(function (x) { row.appendChild(el("td", "", x)); }); tb2.appendChild(row); });
-      t2.appendChild(tb2); var w2 = el("div", "gt-wrap"); w2.appendChild(t2); s2.appendChild(w2); body.appendChild(s2);
+      var s2 = sec("Scoring points");
+      s2.appendChild(table(["Scoring point", "Earned", "Comment"], r.criteria.map(function (c) { return [c.point, c.earned + " / " + c.max, c.comment]; })));
+      body.appendChild(s2);
     }
-    var s3 = sec("薄弱知识点和理由");
+    var s3 = sec("Weak knowledge points and reasons");
     if (r.weakPoints.length) {
       var ul = el("ul", "gt-weak");
       r.weakPoints.forEach(function (w) { var li = el("li"); li.appendChild(el("div", "t", w.tag)); li.appendChild(el("div", "", w.reason)); ul.appendChild(li); });
       s3.appendChild(ul);
-    } else s3.appendChild(el("p", "muted", "没有发现明显的薄弱知识点。"));
+    } else s3.appendChild(el("p", "muted", "No obvious weak knowledge points."));
     body.appendChild(s3);
-    body.appendChild(el("p", "muted gt-note", "AI 的评分只是参考，可能出错。这次结果没有保存。"));
+    if (r.weakPoints.length) body.appendChild(recommendations(r.recommendations || []));
+    body.appendChild(el("p", "muted gt-note", "AI grading is for reference only and may be wrong. This result was not saved."));
     $("result").scrollIntoView({ block: "start" });
+  }
+  function recommendations(recs) {
+    var s = sec("Recommended practice from this question bank");
+    recs.forEach(function (g) {
+      var box = el("div", "gt-rec");
+      box.appendChild(el("h4", "", g.tag));
+      if (!g.questions.length) { box.appendChild(el("p", "muted", "No other question in this bank covers this knowledge point or its unit.")); s.appendChild(box); return; }
+      var ul = el("ul", "gt-list");
+      g.questions.forEach(function (q) {
+        var li = el("li", "gt-q");
+        var head = el("div", "gt-q-head");
+        head.appendChild(el("span", "gt-q-main", qName(q)));
+        if (q.partCount > 1) head.appendChild(el("span", "gt-chip", q.partCount + " sub-questions"));
+        head.appendChild(el("span", "gt-chip " + (q.match === "tag" ? "ok" : "warn"), q.match === "tag" ? "Same knowledge point" : "Related (same unit)"));
+        li.appendChild(head);
+        var tags = el("div", "gt-tags"); q.tags.forEach(function (t) { tags.appendChild(el("span", "gt-tag", t)); }); li.appendChild(tags);
+        var act = el("div", "gt-actions");
+        q.questionFileIds.forEach(function (id, i) { var a = el("a", "btn", "View question PDF" + (i ? " " + (i + 1) : "")); a.href = "/api/supervisor/bank/files/" + id; a.target = "_blank"; a.rel = "noopener noreferrer"; act.appendChild(a); });
+        var go = el("button", "btn primary", "Grade a student's answer to #" + q.id); go.type = "button";
+        go.addEventListener("click", function () { choose(q); });
+        act.appendChild(go); li.appendChild(act); ul.appendChild(li);
+      });
+      box.appendChild(ul); s.appendChild(box);
+    });
+    return s;
   }
 
   /* ---------- 事件 ---------- */

@@ -2000,8 +2000,8 @@ test("评分试验：FRQ 文字回答——按评分标准打分，薄弱知识�
   expect([res.kind, res.score, res.maxScore, res.official]).toEqual(["frq", 7, 8, true]);   // 满分用题库里的 8
   expect(res.criteria.length).toBe(2);
   expect(res.weakPoints.map((w) => w.tag)).toEqual(["4.3 Signal Transduction", "6.4 Translation"]);   // 编造的被丢弃
-  expect(res.weakPoints[0].reason).toContain("模拟理由");
-  expect(res.feedback).toContain("模拟");
+  expect(res.weakPoints[0].reason).toContain("Mock reason");
+  expect(res.feedback).toContain("Mock");
   const rq = (await reqs(request)).filter((x) => (x.blocks || []).some((bl) => (bl.text || "").includes("<student_answer>")));
   expect(rq.length).toBe(1);
   expect(rq[0].blocks.filter((bl) => bl.type === "document").length).toBe(2);               // 题目 + 评分标准
@@ -2053,7 +2053,7 @@ test("评分试验：选择题（题组）——程序判对错，AI 分析薄�
   expect([res.score, res.maxScore, res.parts.map((p) => p.right)]).toEqual([3, 5, [true, true, false, true, false]]);
   expect(res.parts[2]).toMatchObject({ part: 3, correct: "A", given: "B" });
   expect(res.weakPoints.length).toBeGreaterThan(0);
-  expect(res.weakPoints[0].reason).toContain("模拟理由");
+  expect(res.weakPoints[0].reason).toContain("Mock reason");
   r = await gtGrade(s, s.set.id, { text: "D,C" });
   expect(r.status()).toBe(422);
   expect((await r.json()).message).toContain("5 个小问");
@@ -2061,6 +2061,64 @@ test("评分试验：选择题（题组）——程序判对错，AI 分析薄�
   const adm = await s.admin.patch(`/api/admin/bank/questions/${s.set.id}`, { headers: H, data: { answers: ["D", "C", "", "A", "C"] } });
   expect(adm.status()).toBe(200);
   expect((await gtGrade(s, s.set.id, { text: "D,C,A,A,C" })).status()).toBe(409);
+  await s.admin.dispose();
+});
+
+test("评分试验：按薄弱知识点从同一题库推荐练习题——同知识点优先，同单元补充；不推荐本题和停用的题；结果全英文", async ({ playwright, baseURL, request }) => {
+  const s = await gradingSetup(playwright, baseURL, request);
+  expect((await s.admin.patch(`/api/admin/bank/questions/${s.q2.id}`, { headers: H, data: { tags: ["4.3 Signal Transduction", "3.2 Enzyme Catalysis"] } })).status()).toBe(200);
+  let r = await gtGrade(s, s.q1.id, { text: "GSCORE=3" });
+  let res = (await r.json()).result;
+  expect(res.weakPoints.map((w) => w.tag)).toEqual(["4.3 Signal Transduction", "6.4 Translation"]);
+  expect(res.recommendations.map((g) => g.tag)).toEqual(["4.3 Signal Transduction", "6.4 Translation"]);
+  expect(res.recommendations[0].questions.map((q) => [q.id, q.match])).toEqual([[s.q2.id, "tag"]]);   // 本题自己不推荐
+  expect(res.recommendations[0].questions[0].questionFileIds.length).toBe(1);
+  expect(res.recommendations[1].questions).toEqual([]);                                              // 6.4 没有别的题
+  // 选择题答错：3.3 没有同知识点的题，用同单元（3.2）补充
+  r = await gtGrade(s, s.set.id, { text: "D,C,A,A,B" });
+  res = (await r.json()).result;
+  expect(res.weakPoints.map((w) => w.tag)).toEqual(["3.3 Environmental Impacts on Enzyme Function", "1.1 Structure of Water"]);
+  expect(res.recommendations[0].questions.map((q) => [q.id, q.match])).toEqual([[s.q2.id, "unit"]]);
+  expect(res.recommendations[1].questions).toEqual([]);
+  // 提示词和结果里都要求英文
+  const sys = (await reqs(request)).map((x) => x.system || "").join("\n");
+  expect(sys).toContain("in English only");
+  // 全对：没有薄弱点也就没有推荐；停用的题不推荐
+  r = await gtGrade(s, s.set.id, { text: "D,C,A,A,C" });
+  expect((await r.json()).result.recommendations).toEqual([]);
+  expect((await s.admin.patch(`/api/admin/bank/questions/${s.q2.id}`, { headers: H, data: { enabled: false } })).status()).toBe(200);
+  r = await gtGrade(s, s.q1.id, { text: "GSCORE=3" });
+  expect((await r.json()).result.recommendations.every((g) => g.questions.length === 0)).toBe(true);
+  await s.admin.dispose();
+});
+
+test("评分试验：页面——结果区全英文，显示推荐练习题，点“Grade a student's answer”可直接换成那道题", async ({ page, playwright, baseURL, request }) => {
+  const s = await gradingSetup(playwright, baseURL, request);
+  expect((await s.admin.patch(`/api/admin/bank/questions/${s.q2.id}`, { headers: H, data: { tags: ["4.3 Signal Transduction"] } })).status()).toBe(200);
+  await page.context().clearCookies();
+  expect((await page.request.post("/api/login", { headers: H, data: { username: s.sup.username, password: PASSWORD } })).status()).toBe(200);
+  await page.goto("/supervisor/grading-test");
+  await page.selectOption("#f-bank", String(s.b.id));
+  await page.selectOption("#f-type", "frq");
+  await page.locator("#q-list .gt-q", { hasText: "第 1 题" }).getByRole("button", { name: `选择 #${s.q1.id}` }).click();
+  await page.fill("#a-text", "x GSCORE=3");
+  await page.click("#go");
+  const body = page.locator("#result-body");
+  await expect(body.locator(".gt-score")).toHaveText("3 / 8");
+  await expect(body).toHaveAttribute("lang", "en");
+  await expect(body).toContainText("Overall feedback");
+  await expect(body).toContainText("Weak knowledge points and reasons");
+  await expect(body).not.toContainText(/[\u4e00-\u9fff]/);
+  const rec = body.locator(".gt-rec", { hasText: "4.3 Signal Transduction" });
+  await expect(rec.locator(".gt-q")).toHaveCount(1);
+  await expect(rec).toContainText("Same knowledge point");
+  await expect(rec.getByRole("link", { name: "View question PDF" })).toHaveAttribute("href", /\/api\/supervisor\/bank\/files\/\d+/);
+  await expect(body.locator(".gt-rec", { hasText: "6.4 Translation" })).toContainText("No other question in this bank");
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.map((v) => v.id + ": " + v.nodes.map((n) => n.html.slice(0, 80)).join(" | "))).toEqual([]);
+  await rec.getByRole("button", { name: `Grade a student's answer to #${s.q2.id}` }).click();
+  await expect(page.locator("#picked")).toContainText(`#${s.q2.id}`);
+  await expect(page.locator("#result")).toBeHidden();
   await s.admin.dispose();
 });
 
@@ -2084,7 +2142,7 @@ test("评分试验：页面——选题、输入回答、看到评分和薄弱�
   await page.fill("#a-text", "The enzyme was denatured. GSCORE=6");
   await page.click("#go");
   await expect(page.locator("#result-body .gt-score")).toHaveText("6 / 8");
-  await expect(page.locator("#result-body")).toContainText("按官方评分标准打分");
+  await expect(page.locator("#result-body")).toContainText("Graded by the official scoring guideline");
   await expect(page.locator(".gt-weak li")).toHaveCount(2);
   await expect(page.locator(".gt-weak li").first()).toContainText("4.3 Signal Transduction");
   const axe = await new AxeBuilder({ page }).analyze();
