@@ -511,6 +511,21 @@ CREATE TABLE IF NOT EXISTS bq_test_students (
 );
 `);
 if (startVersion < 17) db.exec('PRAGMA user_version = 17');
+// 18 = 题库测试的 AI 自动评分结果：学生提交后自动评分，结果（英文）给家长回看
+db.exec(`
+CREATE TABLE IF NOT EXISTS bq_ai_results (
+  assessment_id INTEGER NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+  bank_question_id INTEGER NOT NULL REFERENCES bq_questions(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('pending','running','ok','error')),
+  result TEXT NOT NULL DEFAULT '',          -- JSON：和“AI 评分试验”同一格式（含薄弱知识点和推荐题）
+  error TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (assessment_id, bank_question_id)
+);
+`);
+if (startVersion < 18) db.exec('PRAGMA user_version = 18');
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 
 // 事务辅助：fn 抛异常则回滚

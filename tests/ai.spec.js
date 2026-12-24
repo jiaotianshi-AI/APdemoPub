@@ -2160,3 +2160,120 @@ test("评分试验：页面——选题、输入回答、看到评分和薄弱�
   await s.admin.dispose();
 });
 
+
+/* ================= 题库测试：学生提交后 AI 自动评分，家长马上能看到（英文，格式同“AI 评分试验”） ================= */
+async function autogradeSetup(playwright, baseURL, request) {
+  const s = await gradingSetup(playwright, baseURL, request);
+  const stu = await makeUser("student", "agstu", "AP Biology");
+  linkSupervisor(s.sup.id, stu.id);
+  s.stu = stu;
+  s.tctx = await loginCtx(playwright, baseURL, stu.username);
+  const qs = await bankQs(s.admin, s.b.id);
+  s.fq1 = qs.find((q) => q.id === s.q1.id).questionFileId; s.fq2 = qs.find((q) => q.id === s.q2.id).questionFileId; s.fset = qs.find((q) => q.id === s.set.id).questionFileId;
+  s.mk = async (fileIds, unit) => {
+    const r = await s.sctx.post("/api/supervisor/assessments", { headers: H, data: { studentIds: [stu.id], scheduledWall: "2031-03-15T15:00", subject: "AP Biology", unit: unit || "Review", unitStartDate: "2031-03-01", questionFileIds: fileIds } });
+    expect(r.status(), await r.text()).toBe(201);
+    return (await r.json()).assessments[0];
+  };
+  s.run = async (asm, method, answers) => {
+    expect((await s.tctx.post(`/api/student/assessments/${asm.id}/start`, { headers: H, data: { method, confirmEarly: true } })).status()).toBe(200);
+    for (const [fid, text] of Object.entries(answers || {})) expect((await s.tctx.put(`/api/student/assessments/${asm.id}/answers/${fid}`, { headers: H, data: { text } })).status()).toBe(200);
+    expect((await s.tctx.post(`/api/student/assessments/${asm.id}/submit`, { headers: H, data: {} })).status()).toBe(200);
+  };
+  s.reports = async (asm, want) => {
+    for (let i = 0; i < 60; i++) {
+      const d = await (await s.sctx.get(`/api/supervisor/assessments/${asm.id}/attempt`)).json();
+      if (d.aiReports.length >= want && d.aiReports.every((r) => r.status === "ok" || r.status === "error")) return d.aiReports;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    throw new Error("AI 自动评分没有完成");
+  };
+  return s;
+}
+
+test("题库测试自动评分：学生提交后后台评分——FRQ 自动带上官方评分标准，选择题程序判对错，没写的直接 0 分不调用 AI；纸质作答不评", async ({ playwright, baseURL, request }) => {
+  const s = await autogradeSetup(playwright, baseURL, request);
+  const asm = await s.mk([s.fq1, s.fq2, s.fset]);
+  // FRQ 的官方评分标准已自动关联为这道题的判分标准（不用再上传）
+  expect(asm.questionFiles.find((f) => f.id === s.fq1).rubricFile).toBeTruthy();
+  await resetMock(request);
+  await s.run(asm, "typed", { [s.fq1]: "The enzyme is denatured. GSCORE=6", [s.fset]: "D, C, A, A, B" });
+  const rep = await s.reports(asm, 3);
+  expect(rep.map((r) => r.status)).toEqual(["ok", "ok", "ok"]);
+  const by = (qid) => rep.find((r) => r.bankQuestionId === qid).result;
+  const r1 = by(s.q1.id), rs = by(s.set.id), r2 = by(s.q2.id);
+  expect([r1.kind, r1.score, r1.maxScore, r1.official]).toEqual(["frq", 6, 8, true]);
+  expect(r1.feedback).toContain("Mock");                                   // 英文
+  expect(r1.weakPoints.length).toBeGreaterThan(0);
+  expect(Array.isArray(r1.recommendations)).toBe(true);
+  expect([rs.kind, rs.score, rs.maxScore]).toEqual(["mcq", 4, 5]);
+  expect([r2.score, r2.noAnswer, r2.weakPoints]).toEqual([0, true, []]);
+  // AI 只被调用了两次（没写的那题没调用）；FRQ 那次带了题目 + 官方评分标准两个 PDF
+  const calls = (await reqs(request)).filter((x) => (x.blocks || []).some((bl) => (bl.text || "").includes("<knowledge_point_list_of_this_question>")));
+  expect(calls.length).toBe(2);
+  const frq = calls.find((x) => x.blocks.some((bl) => (bl.text || "").includes("<student_answer>")));
+  expect(frq.blocks.filter((bl) => bl.type === "document").length).toBe(2);
+  // 测试列表里有汇总；原来的 1–5 评分没有被改动
+  const list = (await (await s.sctx.get(`/api/supervisor/students/${s.stu.id}/assessments`)).json()).assessments.find((x) => x.id === asm.id);
+  expect(list.aiReports).toEqual({ total: 3, ok: 3, pending: 0, error: 0 });
+  expect(list.questionFiles.every((q) => q.score === null)).toBe(true);
+  expect(list.status).toBe("submitted");
+  // 纸质作答：没有文字，不自动评分
+  const asm2 = await s.mk([s.fq1], "Paper");
+  await s.run(asm2, "paper", {});
+  await new Promise((r) => setTimeout(r, 500));
+  expect((await (await s.sctx.get(`/api/supervisor/assessments/${asm2.id}/attempt`)).json()).aiReports).toEqual([]);
+  await s.admin.dispose();
+});
+
+test("题库测试自动评分：AI 出错时记录错误，家长可以重新评分；只能操作自己的测试", async ({ playwright, baseURL, request }) => {
+  const s = await autogradeSetup(playwright, baseURL, request);
+  const asm = await s.mk([s.fq1]);
+  await s.run(asm, "typed", { [s.fq1]: "HTTP500 some answer" });
+  let rep = await s.reports(asm, 1);
+  expect(rep[0].status).toBe("error");
+  expect(rep[0].error.length).toBeGreaterThan(0);
+  expect(rep[0].result).toBeNull();
+  const url = `/api/supervisor/assessments/${asm.id}/ai-report/${s.q1.id}/retry`;
+  // 别的家长不能操作；没有这道题的结果 404
+  const other = await makeUser("supervisor", "agother");
+  const octx = await loginCtx(playwright, baseURL, other.username);
+  expect((await octx.post(url, { headers: H })).status()).toBe(404);
+  expect((await s.sctx.post(`/api/supervisor/assessments/${asm.id}/ai-report/999999/retry`, { headers: H })).status()).toBe(404);
+  // 答案改正后重试成功（直接改数据库里学生的答案，相当于 AI 恢复后重试）
+  gdb.prepare("UPDATE answers SET text = ? WHERE file_id = ?").run("fixed GSCORE=5", s.fq1);
+  expect((await s.sctx.post(url, { headers: H })).status()).toBe(200);
+  rep = await s.reports(asm, 1);
+  expect([rep[0].status, rep[0].result && rep[0].result.score]).toEqual(["ok", 5]);
+  await s.admin.dispose();
+});
+
+test("题库测试自动评分：页面——家长打开“查看学生答题”马上看到英文评分结果；旧的手动 AI 评分在没单独指定时自动用题库里的评分标准", async ({ page, playwright, baseURL, request }) => {
+  const s = await autogradeSetup(playwright, baseURL, request);
+  const asm = await s.mk([s.fq1, s.fset], "Review");
+  await s.run(asm, "typed", { [s.fq1]: "answer GSCORE=7", [s.fset]: "D,C,A,A,C" });
+  await s.reports(asm, 2);
+  // 手动 AI 评分（旧入口）：不传 rubricFileId，也能用题库带过来的评分标准
+  const man = await s.sctx.post(`/api/supervisor/assessments/${asm.id}/ai-score`, { headers: H, data: { questionFileId: s.fq1, answerSource: "text" } });
+  expect(man.status(), await man.text()).toBe(200);
+  await page.context().clearCookies();
+  expect((await page.request.post("/api/login", { headers: H, data: { username: s.sup.username, password: PASSWORD } })).status()).toBe(200);
+  await page.goto("/supervisor");
+  await page.locator("#student-list .student-btn", { hasText: s.stu.username }).click();
+  await expect(page.locator(".test-card, .past-item").first()).toBeVisible();
+  const toggle = page.locator(".past-toggle", { hasText: "Review" });
+  if (await toggle.count()) { if ((await toggle.first().getAttribute("aria-expanded")) === "false") await toggle.first().click(); }
+  await expect(page.getByText("AI 自动评分：已完成 2 / 2 题")).toBeVisible();
+  await page.getByRole("button", { name: /^查看学生答题：/ }).first().click();
+  const dlg = page.locator("#view-dialog");
+  await expect(dlg.locator(".ai-report")).toHaveCount(2);
+  const first = dlg.locator(".ai-report").first().locator(".gt-result");
+  await expect(first.locator(".gt-score")).toHaveText("7 / 8");
+  await expect(first).toContainText("Overall feedback");
+  await expect(first).toContainText("Weak knowledge points and reasons");
+  await expect(first).not.toContainText(/[\u4e00-\u9fff]/);
+  await expect(dlg.locator(".ai-report").nth(1).locator(".gt-score")).toHaveText("5 / 5");
+  const axe = await new AxeBuilder({ page }).include("#view-dialog").analyze();
+  expect(axe.violations.map((v) => v.id + ": " + v.nodes.map((n) => n.html.slice(0, 80)).join(" | "))).toEqual([]);
+  await s.admin.dispose();
+});

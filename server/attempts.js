@@ -74,6 +74,8 @@ function finalize(attempt, { auto }) {
     db.prepare('UPDATE attempts SET submitted_at = ?, auto_submitted = ? WHERE id = ? AND submitted_at IS NULL').run(at, auto ? 1 : 0, attempt.id);
     db.prepare("UPDATE assessments SET status = 'submitted', updated_at = ? WHERE id = ? AND status = 'in_progress'").run(nowIso(), attempt.assessment_id);
   });
+  // 提交后马上让 AI 给题库里的题评分（后台进行，不影响学生提交；没有题库题或不是屏幕作答则什么都不做）
+  setImmediate(() => { try { require('./bank-autograde').onSubmitted(attempt.assessment_id); } catch (e) { console.error('autograde:', e && e.message); } });
 }
 
 // 把所有已过截止时间、还没提交的答卷自动提交。返回处理的数量

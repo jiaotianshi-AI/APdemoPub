@@ -27,14 +27,14 @@ function baseOf(a) {
   };
 }
 
-// 学生页“进度和测试”卡片要显示的那一场：测试中的 > 将来最近的待测试 > 已过时间但还没开始的（仍可开始）
+// 学生页“进度和测试”卡片要显示的那一场：测试中的 > 时间上离现在最近的待测试（将来的或已过时间但还没开始的）
 function overview(res, ctx) {
   attempts.finalizeOverdue();
   const stu = ctx.account;
   const nowIso = attempts.nowIso();
   let a = db.prepare("SELECT * FROM assessments WHERE student_id = ? AND status = 'in_progress' ORDER BY scheduled_at LIMIT 1").get(stu.id);
-  if (!a) a = db.prepare("SELECT * FROM assessments WHERE student_id = ? AND status = 'scheduled' AND scheduled_at > ? ORDER BY scheduled_at ASC, id ASC LIMIT 1").get(stu.id, nowIso);
-  if (!a) a = db.prepare("SELECT * FROM assessments WHERE student_id = ? AND status = 'scheduled' ORDER BY scheduled_at DESC, id DESC LIMIT 1").get(stu.id);
+  // 没有进行中的测试时：显示“时间上离现在最近”的那一场待测试（将来的或已过时间还没开始的都算；julianday 按真实时刻比较，不受各测试时区偏移不同的影响）。距离相同时取较晚的
+  if (!a) a = db.prepare("SELECT * FROM assessments WHERE student_id = ? AND status = 'scheduled' ORDER BY ABS(julianday(scheduled_at) - julianday(?)) ASC, julianday(scheduled_at) DESC, id DESC LIMIT 1").get(stu.id, nowIso);
   const attempt = a && a.status === 'in_progress' ? attempts.getAttempt(a.id) : null;
   sendJson(res, 200, {
     username: stu.username,

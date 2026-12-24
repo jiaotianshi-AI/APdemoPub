@@ -735,6 +735,10 @@
     c.appendChild(questionTable(a));
     if (a.answerFiles && a.answerFiles.length) c.appendChild(fileRow("其他答题文件（旧数据）", a.answerFiles));
     if (a.attempt) c.appendChild(el("p", "attempt-line", attemptLine(a.attempt)));
+    if (a.aiReports && a.aiReports.total > 0) {
+      var ar = a.aiReports;
+      c.appendChild(el("p", "attempt-line", "AI 自动评分：已完成 " + ar.ok + " / " + ar.total + " 题" + (ar.pending ? "，" + ar.pending + " 题评分中" : "") + (ar.error ? "，" + ar.error + " 题出错（可在“查看学生答题”里重试）" : "") + "。"));
+    }
 
     var act = el("div", "card-actions");
     if (a.status === "scheduled") {
@@ -851,10 +855,48 @@
     clear(info); clear(qbox);
     qbox.appendChild(el("p", "muted", "加载中…"));
     openDialog($("view-dialog"));
+    loadView(a, 0);
+  }
+  // 题库里的题：学生提交后 AI 自动评分，结果（英文）显示在最上面；还在评分的每 5 秒刷新一次（最多约 5 分钟）
+  function aiSection(a, data) {
+    var box = el("div", "ai-reports");
+    box.appendChild(el("h3", "", "AI 自动评分（学生提交后自动完成，仅供参考；不会改动你给的评分）"));
+    var label = {};
+    data.questions.forEach(function (q) { label[q.id] = q.label; });
+    data.aiReports.forEach(function (r) {
+      var d = el("details", "ai-report");
+      d.open = true;
+      var name = (label[r.questionFileId] || "题目") + "　" + (r.year || "") + " 第 " + (r.number || "?") + " 题 · " + (r.type === "mcq" ? "选择题" : "FRQ");
+      var sm = el("summary", "", name + "　" + (r.status === "ok" ? "（已评分）" : r.status === "error" ? "（出错）" : "（评分中…）"));
+      d.appendChild(sm);
+      if (r.status === "ok" && r.result) {
+        var host = el("div", "gt-result");
+        d.appendChild(host);
+        window.BankResult.render(host, r.result, { note: "AI grading is for reference only and may be wrong. It does not change the scores you give." });
+      } else if (r.status === "error") {
+        d.appendChild(el("p", "msg error", r.error || "AI 评分出错了。"));
+        var rt = el("button", "btn", "重新评分"); rt.type = "button";
+        rt.setAttribute("aria-label", "重新评分：" + name);
+        rt.addEventListener("click", function () { rt.disabled = true; api("POST", "/api/supervisor/assessments/" + a.id + "/ai-report/" + r.bankQuestionId + "/retry").then(function () { loadView(a, 0); }).catch(function (e) { rt.disabled = false; d.appendChild(el("p", "msg error", e.message)); }); });
+        d.appendChild(rt);
+      } else d.appendChild(el("p", "muted", "AI 正在评分，通常需要十几秒到一两分钟，这里会自动刷新。"));
+      box.appendChild(d);
+    });
+    return box;
+  }
+  var viewTimer = null;
+  function loadView(a, tries) {
+    if (viewTimer) { clearTimeout(viewTimer); viewTimer = null; }
+    var info = $("view-info"), qbox = $("view-questions");
     api("GET", "/api/supervisor/assessments/" + a.id + "/attempt").then(function (data) {
-      clear(qbox);
+      if (viewing !== a) return;
+      clear(info); clear(qbox);
       if (data.attempt) info.appendChild(el("p", "attempt-line", attemptLine(data.attempt)));
       else info.appendChild(el("p", "muted", "学生还没有开始这场测试。"));
+      if (data.aiReports && data.aiReports.length) {
+        qbox.appendChild(aiSection(a, data));
+        if (data.aiReports.some(function (r) { return r.status === "pending" || r.status === "running"; }) && tries < 60) viewTimer = setTimeout(function () { if ($("view-dialog").open) loadView(a, tries + 1); }, 5000);
+      }
       var typed = data.attempt && data.attempt.method === "typed";
       data.questions.forEach(function (q) {
         var box = el("div", "view-q");

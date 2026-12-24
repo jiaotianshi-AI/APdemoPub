@@ -8,6 +8,7 @@
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/assets/css/auth.css">
   <link rel="stylesheet" href="/assets/css/supervisor.css">
+  <link rel="stylesheet" href="/assets/css/supervisor-grading.css">
 </head>
 <body>
   <header class="topbar">
@@ -272,7 +273,7 @@
       <p id="view-summary" class="muted"></p>
       <div id="view-info"></div>
       <div id="view-questions"></div>
-      <p class="hint">要请求 AI 评分，请在“答题与评分”里为每道题上传判分标准 PDF 后操作。</p>
+      <p class="hint">题库里的题，学生提交后会自动由 AI 评分（FRQ 用题库里的官方评分标准，不用再上传），结果显示在上面。其他题要请求 AI 评分，请在“答题与评分”里操作。</p>
       <div class="dialog-actions">
         <button type="button" class="btn primary" data-close>关闭</button>
       </div>
@@ -318,6 +319,7 @@
   </dialog>
 
   <script src="/assets/js/page-common.js"></script>
+  <script src="/assets/js/bank-result.js"></script>
   <script src="/assets/js/supervisor.js"></script>
   <script src="/assets/js/supervisor-daily.js"></script>
   <script src="/assets/js/supervisor-analysis.js"></script>

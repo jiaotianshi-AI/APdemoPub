@@ -14,6 +14,7 @@ const subjects = require('./subjects');
 const writing = require('./routes-supervisor-writing');
 const dailyQ = require('./routes-supervisor-daily');
 const supBank = require('./routes-supervisor-bank');
+const autograde = require('./bank-autograde');
 
 const TEXT_MAX = 64;
 const DURATION_MIN = 5;
@@ -72,9 +73,14 @@ const bankQuestionOfFile = db.prepare(`SELECT q.id FROM bq_questions q WHERE q.e
   OR EXISTS (SELECT 1 FROM bq_question_files bf WHERE bf.question_id = q.id AND bf.kind = 'question' AND bf.file_id = ?)) LIMIT 1`);
 // 题库里的 FRQ 自带官方评分标准时，自动作为这道题的判分标准（已手动设置的不覆盖；学生看不到）
 function attachBankRubrics(assessmentId, questionFileIds) {
-  const q = db.prepare("SELECT rubric_file_id FROM bq_questions WHERE question_file_id = ? AND qtype = 'frq' AND rubric_file_id IS NOT NULL AND enabled = 1 AND status = 'done'");
+  const q = db.prepare("SELECT id, rubric_file_id FROM bq_questions WHERE question_file_id = ? AND qtype = 'frq' AND enabled = 1 AND status = 'done'");
+  const extra = db.prepare("SELECT file_id FROM bq_question_files WHERE question_id = ? AND kind = 'rubric' ORDER BY pos LIMIT 1");
   const ins = db.prepare('INSERT OR IGNORE INTO question_rubrics (assessment_id, question_file_id, file_id) VALUES (?, ?, ?)');
-  for (const qid of questionFileIds) { const r = q.get(qid); if (r) ins.run(assessmentId, qid, r.rubric_file_id); }
+  for (const qid of questionFileIds) {
+    const r = q.get(qid);
+    const rf = r && (r.rubric_file_id || (extra.get(r.id) || {}).file_id);
+    if (rf) ins.run(assessmentId, qid, rf);
+  }
 }
 function cleanFileIds(value, ctx, role, { min }) {
   if (!Array.isArray(value)) throw httpError(422, 'INVALID_FILES', '文件列表格式不正确。');
@@ -128,7 +134,8 @@ function serialize(a) {
     questionFiles: qs,
     // 旧版本一次性上传、没有对应到具体题目的答题文件
     answerFiles: attempts.answerFiles(a.id),
-    attempt: attemptInfo(a.id, a.timezone)
+    attempt: attemptInfo(a.id, a.timezone),
+    aiReports: autograde.summaryOf(a.id)   // 学生提交后的 AI 自动评分（题库里的题）：{ total, ok, pending, error }
   };
 }
 function respond(res, status, ids) {
@@ -356,10 +363,20 @@ function viewAttempt(res, ctx, idText) {
   const a = requireAssessment(ctx, idText);
   const att = attempts.getAttempt(a.id);
   const rows = attempts.questionRows(a.id, { text: true, supervisor: true });
-  if (!att) return sendJson(res, 200, { attempt: null, questions: rows.map((q) => Object.assign(q, { answer: null })) });
+  const aiReports = autograde.reportsOf(a.id);
+  if (!att) return sendJson(res, 200, { attempt: null, questions: rows.map((q) => Object.assign(q, { answer: null })), aiReports });
   const answers = attempts.answersOf(att.id);
   const questions = rows.map((q) => Object.assign(q, { answer: Object.prototype.hasOwnProperty.call(answers, q.id) ? answers[q.id] : null }));
-  sendJson(res, 200, { attempt: withWalls(att, a.timezone), questions });
+  sendJson(res, 200, { attempt: withWalls(att, a.timezone), questions, aiReports });
+}
+
+// 重新请求某道题库题的 AI 自动评分（失败后重试，或想重新评一次）
+function retryAiReport(res, ctx, idText, qidText) {
+  const a = requireAssessment(ctx, idText);
+  const qid = Number(qidText);
+  if (!autograde.retry(a.id, qid)) throw httpError(404, 'NOT_FOUND', '这道题没有可以重新评分的 AI 结果（还在评分中，或不是题库里的题）。');
+  audit(ctx.account.username, 'ai_report_retry', String(a.id), `#${qid}`);
+  sendJson(res, 200, { aiReports: autograde.reportsOf(a.id) });
 }
 
 // AI 判分：把 3 样东西发给管理员设定的 AI —— ① 题目 PDF ② 学生回答（文字或 PDF，二选一）③ 判分标准 PDF。
@@ -383,7 +400,9 @@ async function requestAiScore(req, res, ctx, idText) {
   const qrow = attempts.questionRows(a.id, { text: true }).find((q) => q.id === qid);
   if (!qrow) throw httpError(422, 'INVALID_QUESTION', '请选择这场测试里的一道题。');
   if (!['text', 'pdf'].includes(body.answerSource)) throw httpError(422, 'INVALID_SOURCE', '学生回答请二选一：文字，或回答 PDF。');
-  const rubric = aiFile(ctx, body.rubricFileId, '这道题的判分标准 PDF');
+  // 没有单独指定判分标准时，用这道题已经关联的（题库里的官方评分标准会自动关联）
+  const linked = db.prepare('SELECT file_id FROM question_rubrics WHERE assessment_id = ? AND question_file_id = ?').get(a.id, qid);
+  const rubric = aiFile(ctx, Number.isInteger(body.rubricFileId) ? body.rubricFileId : (linked ? linked.file_id : body.rubricFileId), '这道题的判分标准 PDF');
   const input = { questionFile: db.prepare('SELECT * FROM files WHERE id = ?').get(qid), rubricFile: rubric };
   if (body.answerSource === 'text') {
     if (qrow.answerText === null || qrow.answerText === undefined || !qrow.answerText.trim()) throw httpError(422, 'NO_ANSWER_TEXT', '学生没有为这道题输入回答文字（纸质作答或没有填写）。请改用回答 PDF。');
@@ -492,6 +511,7 @@ module.exports = async function supervisorApi(req, res, pathname, ctx) {
   }
   if ((r = m(/^\/api\/supervisor\/assessments\/([^/]+)\/retake$/)) && req.method === 'POST') return retake(req, res, ctx, r[1]);
   if ((r = m(/^\/api\/supervisor\/assessments\/([^/]+)\/attempt$/)) && req.method === 'GET') return viewAttempt(res, ctx, r[1]);
+  if ((r = m(/^\/api\/supervisor\/assessments\/([^/]+)\/ai-report\/(\d+)\/retry$/)) && req.method === 'POST') return retryAiReport(res, ctx, r[1], r[2]);
   if ((r = m(/^\/api\/supervisor\/assessments\/([^/]+)\/ai-score$/)) && req.method === 'POST') return requestAiScore(req, res, ctx, r[1]);
   if (pathname === '/api/supervisor/files' && req.method === 'POST') return uploadFile(req, res, ctx);
   if ((r = m(/^\/api\/supervisor\/files\/([^/]+)$/)) && ['GET', 'HEAD'].includes(req.method)) return downloadFile(req, res, ctx, r[1]);

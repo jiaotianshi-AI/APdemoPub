@@ -366,3 +366,9 @@ details.panel-block[open] > summary { margin-bottom: 6px; }
 .bank-q-meta { color: var(--c-muted); font-size: 0.875rem; word-break: break-word; }
 .bank-q-act { display: flex; flex-wrap: wrap; gap: 6px; }
 .bank-q-act .btn { min-height: 44px; min-width: 44px; padding: 0 14px; display: inline-flex; align-items: center; text-decoration: none; }
+
+/* 学生答题里的 AI 自动评分 */
+.ai-reports { margin-bottom: 16px; }
+.ai-reports > h3 { font-size: 1rem; color: var(--c-primary-dark); }
+.ai-report { border: 1px solid var(--c-border); border-radius: 12px; padding: 4px 12px 12px; margin-top: 8px; }
+.ai-report > summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }

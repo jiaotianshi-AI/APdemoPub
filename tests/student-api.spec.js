@@ -312,3 +312,32 @@ test("回答文字：学生用屏幕输入作答时，督导者的每道题都�
   expect(pl.questionFiles.map((q) => q.answerText)).toEqual([null, null]); // 纸质作答没有回答文字
   await p.tctx.dispose();
 });
+
+test("学生页“每周一测”：有多个待测试时，显示时间上离现在最近的一场（将来的或已过时间还没开始的），按真实时刻比较，不受时区偏移不同影响", async ({ playwright, baseURL }) => {
+  const { db } = require("../server/db");
+  const { tctx, sctx, qs, stu } = await scenario(playwright, baseURL, { questions: 1 });
+  const mk = async (unit, iso) => {
+    const r = await sctx.post("/api/supervisor/assessments", { headers: H, data: { studentIds: [stu.id], scheduledWall: "2031-03-15T15:00", subject: "AP Biology", unit, unitStartDate: "2031-03-01", questionFileIds: qs.map((q) => q.id) } });
+    const id = (await r.json()).assessments[0].id;
+    db.prepare("UPDATE assessments SET scheduled_at = ? WHERE id = ?").run(iso, id);
+    return id;
+  };
+  const next = async () => (await (await tctx.get("/api/student/overview")).json()).next;
+  const H1 = 3600 * 1000, D1 = 24 * H1;
+  const at = (ms, off = "Z") => { const d = new Date(Date.now() + ms); return off === "Z" ? d.toISOString() : d.toISOString().slice(0, 19).replace(/Z$/, "") + off; };
+  // 一场 2 小时前已过时间但还没开始的，一场 3 天后、一场 10 天后：最近的是 2 小时前那场（仍然可以开始）
+  const past = await mk("past", at(-2 * H1));
+  const f3 = await mk("f3", at(3 * D1));
+  await mk("f10", at(10 * D1));
+  expect((await next()).id).toBe(past);
+  // 过去的是 5 天前：3 天后的更近
+  db.prepare("UPDATE assessments SET scheduled_at = ? WHERE id = ?").run(at(-5 * D1), past);
+  expect((await next()).id).toBe(f3);
+  // 时区偏移写法不同：T1 = 1 小时后（写成 +09:00，文字上更“大”），T2 = 2 小时后（写成 Z）。真实最近的是 T1
+  db.prepare("UPDATE assessments SET status = 'submitted' WHERE student_id = ?").run(stu.id);   // 先把前面的都排除
+  const loc = (ms, off, h) => new Date(Date.now() + ms + h * H1).toISOString().slice(0, 19) + off;
+  const t1 = await mk("t1", loc(1 * H1, "+09:00", 9));
+  await mk("t2", new Date(Date.now() + 2 * H1).toISOString());
+  expect((await next()).id).toBe(t1);
+  await tctx.dispose();
+});
