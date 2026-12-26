@@ -70,7 +70,7 @@ function questionView(r) {
   return {
     id: r.id, bankId: r.bank_id, year: r.year, number: r.number, type: r.qtype, tags: parseArr(r.tags),
     answerKey: r.answer_key, answers: r.qtype === 'mcq' ? splitAnswers(r.answer_key, n) : [], partCount: n, partsChecked: !!r.parts_checked,
-    answerSource: r.answer_source, maxScore: r.max_score, status: r.status, flags: parseArr(r.flags),
+    answerSource: r.answer_source, maxScore: r.max_score, estMinutes: r.est_minutes || null, estSource: r.est_source || '', status: r.status, flags: parseArr(r.flags),
     error: r.ai_error, sourceName: r.source_name, enabled: !!r.enabled,
     questionFileId: r.question_file_id, rubricFileId: r.rubric_file_id,
     extraQuestionFileIds: extraFiles(r.id, 'question'), extraRubricFileIds: extraFiles(r.id, 'rubric'),
@@ -324,9 +324,10 @@ const ANALYZE_SCHEMA = {
     answers: { type: 'array', items: { type: 'string' } },
     part_count: { type: 'integer' },
     answer_found_in_pdf: { type: 'boolean' },
-    max_score: { type: 'integer' }
+    max_score: { type: 'integer' },
+    est_minutes: { type: 'integer' }
   },
-  required: ['type', 'year', 'number', 'tags', 'answer', 'answers', 'part_count', 'answer_found_in_pdf', 'max_score'],
+  required: ['type', 'year', 'number', 'tags', 'answer', 'answers', 'part_count', 'answer_found_in_pdf', 'max_score', 'est_minutes'],
   additionalProperties: false
 };
 const ANALYZE_SYSTEM = (subject) => `You catalogue one ${subject || 'AP'} exam question for a question bank. You get the question PDF and, when available, its scoring guideline or an answer-key table (PDF).
@@ -338,7 +339,14 @@ Return:
 - "answers": only when "type" is "mcq" and "part_count" is greater than 1: the correct option letter of each sub-question in order (exactly "part_count" letters, "" for one you cannot determine); otherwise [].
 - "answer": for a single multiple-choice question, the correct option letter (A-E). First look for it in the PDFs given (answer key, scoring guideline, or marked in the question). If it is not there, work it out yourself with your own knowledge and set "answer_found_in_pdf" to false. For free-response questions use "" and false.
 - "max_score": for a free-response question, the maximum raw points if the scoring guideline states it, otherwise 0.
+- "est_minutes": whole minutes an average well-prepared AP student needs for the whole unit. Anchor on the real exam pace: about 1.5 minutes per multiple-choice question (2-3 when it has a graph, data table or calculation), and about 15 minutes for a typical free-response question (6-8 for a short 4-point one, 20-25 for a long 8-10 point one with a graph or experimental design). Count every sub-question.
 Base everything on the documents. Reply in JSON.`;
+
+// 没有 AI 估计时的规则估算：选择题每个小问 1.5 分钟；FRQ 按满分 × 1.6，没有满分按 15 分钟
+function ruleMinutes(qtype, parts, maxScore) {
+  if (qtype === 'mcq') return Math.max(1, Math.round((parts || 1) * 1.5));
+  return Math.min(30, Math.max(6, maxScore ? Math.round(maxScore * 1.6) : 15));
+}
 
 const analyzing = new Set();
 async function analyzeQuestion(id) {
@@ -424,10 +432,14 @@ async function analyzeQuestion(id) {
         if (pm && Number(pm[1]) >= 1 && Number(pm[1]) <= 100) { maxScore = Number(pm[1]); dg.maxScoreFromText = true; }
       } catch (e) { /* 读不出文字就留空 */ }
     }
+    let est = Number.isInteger(j.est_minutes) && j.est_minutes >= 1 && j.est_minutes <= 60 ? j.est_minutes : 0;
+    let estSource = est ? 'ai' : 'rule';
+    if (!est) est = ruleMinutes(qtype, parts, maxScore);
+    if (q.est_source === 'admin') { est = q.est_minutes; estSource = 'admin'; }   // 管理员改过的不覆盖
     const flags = computeFlags({ tags, year, number, qtype, part_count: parts, parts_checked: q.parts_checked || (rangeParts ? 1 : 0), answer_key: answer, answer_source: source, rubric_file_id: qtype === 'mcq' ? rubricId : (q.rubric_file_id || rubricId), max_score: maxScore });
-    db.prepare(`UPDATE bq_questions SET qtype = ?, year = ?, number = ?, tags = ?, answer_key = ?, answer_source = ?, max_score = ?, rubric_file_id = ?, part_count = ?,
+    db.prepare(`UPDATE bq_questions SET qtype = ?, year = ?, number = ?, tags = ?, answer_key = ?, answer_source = ?, max_score = ?, rubric_file_id = ?, part_count = ?, est_minutes = ?, est_source = ?,
       status = 'done', flags = ?, ai_error = '', updated_at = ? WHERE id = ?`)
-      .run(qtype, year, number, JSON.stringify(tags), answer, source, maxScore, qtype === 'mcq' ? rubricId : (q.rubric_file_id || rubricId), parts, JSON.stringify(flags), now(), id);
+      .run(qtype, year, number, JSON.stringify(tags), answer, source, maxScore, qtype === 'mcq' ? rubricId : (q.rubric_file_id || rubricId), parts, est, estSource, JSON.stringify(flags), now(), id);
   } catch (e) {
     fail('分析出错了：' + (e && e.message ? e.message : e));
   } finally { analyzing.delete(id); }

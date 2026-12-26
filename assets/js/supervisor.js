@@ -122,7 +122,20 @@
     note.setAttribute("role", "status");
     var pick = { banks: [], questions: [], total: 0 };
 
+    var estLine = el("p", "upload-note"); estLine.setAttribute("role", "status");
+    var estBtn = el("button", "btn", "按建议设置测试时长"); estBtn.type = "button"; estBtn.hidden = true;
+    function suggested() {
+      var sum = items.reduce(function (n, f) { return n + (f.est || 0); }, 0);
+      return { sum: sum, minutes: sum ? Math.min(300, Math.max(5, Math.ceil(sum * 1.1 / 5) * 5)) : 0 };
+    }
+    estBtn.addEventListener("click", function () { var g = suggested(); if (g.minutes && $("t-duration")) $("t-duration").value = String(g.minutes); });
+    function drawEst() {
+      var g = suggested();
+      estLine.textContent = g.sum ? "所选题目预计合计约 " + g.sum + " 分钟，建议测试时长 " + g.minutes + " 分钟（预计值是 AI 或规则估算，管理员可修改）。" : "";
+      estBtn.hidden = !g.sum;
+    }
     function render() {
+      drawEst();
       clear(ul);
       if (!items.length) ul.appendChild(el("li", "muted", "还没有题目，请从下面的题库里挑选。"));
       items.forEach(function (f, i) {
@@ -203,6 +216,7 @@
         var bits = [];
         if (q.partCount > 1) bits.push(q.partCount + " 个小问");
         if (q.type === "frq") bits.push(q.hasRubric ? "有评分标准" : "无评分标准");
+        if (q.estMinutes) bits.push("预计约 " + q.estMinutes + " 分钟");
         if (q.tags.length) bits.push(q.tags.join("、"));
         if (bits.length) info.appendChild(el("span", "bank-q-meta", bits.join(" · ")));
         li.appendChild(info);
@@ -219,7 +233,7 @@
           note.textContent = ""; note.className = "upload-note";
           var fresh = q.questionFileIds.filter(function (id) { return !has(id); });
           if (items.length + fresh.length > MAX_FILES) { note.textContent = "一次测试最多 " + MAX_FILES + " 个题目文件。"; note.className = "upload-note msg error"; return; }
-          fresh.forEach(function (id) { var k = q.questionFileIds.indexOf(id); items.push({ id: id, name: bankItemName(q, k, q.questionFileIds.length), size: 0, weight: 1, bank: true }); });
+          fresh.forEach(function (id) { var k = q.questionFileIds.indexOf(id); items.push({ id: id, name: bankItemName(q, k, q.questionFileIds.length), size: 0, weight: 1, bank: true, est: k === 0 ? (q.estMinutes || 0) : 0 }); });
           render(); drawPick();
         });
         act.appendChild(add); li.appendChild(act); qul.appendChild(li);
@@ -233,6 +247,8 @@
     det.addEventListener("toggle", function () { if (det.open) loadBanks(); });   // 每次展开都重新读取，能看到管理员刚导入或修改的题
 
     host.appendChild(ul);
+    host.appendChild(estLine);
+    host.appendChild(estBtn);
     host.appendChild(note);
     host.appendChild(det);
     render();

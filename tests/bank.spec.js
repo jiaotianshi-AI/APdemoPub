@@ -188,9 +188,10 @@ test("题目：列表筛选（年度、类型、知识点、需要检查）、�
   expect((await patch(m.id, { sourceName: "x" })).status()).toBe(400);
   expect((await patch(99999999, { year: 2000 })).status()).toBe(404);
   // FRQ：满分、停用
-  r = await patch(a.id, { maxScore: 8, enabled: false, year: null });
+  for (const bad of [{ estMinutes: 0 }, { estMinutes: 61 }, { estMinutes: "5" }]) expect((await patch(a.id, bad)).status()).toBe(422);
+  r = await patch(a.id, { maxScore: 8, estMinutes: 17, enabled: false, year: null });
   q = (await r.json()).question;
-  expect([q.maxScore, q.enabled, q.year]).toEqual([8, false, null]);
+  expect([q.maxScore, q.enabled, q.year, q.estMinutes, q.estSource]).toEqual([8, false, null, 17, "admin"]);
   expect(q.flags).toContain("no_year");
   // 查看 PDF：只能看题库用到的文件；管理员以外不行
   const fileIsPdf = db.prepare("SELECT stored_name FROM files WHERE id = ?").get(a.fileId);

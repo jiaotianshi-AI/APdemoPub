@@ -216,6 +216,7 @@
     if (q.partCount > 1) head.appendChild(el("span", "chip group", "题组 · " + q.partCount + " 个小问"));
     if (q.type === "mcq") head.appendChild(el("span", "q-ans", q.answers.some(function (a) { return a; }) ? "答案 " + q.answers.map(function (a) { return a || "?"; }).join(" ") : "答案未知"));
     if (q.type === "frq" && q.maxScore) head.appendChild(el("span", "q-ans", "满分 " + q.maxScore));
+    if (q.estMinutes) head.appendChild(el("span", "q-ans", "约 " + q.estMinutes + " 分钟" + (q.estSource === "rule" ? "（规则估算）" : "")));
     if (!q.enabled) head.appendChild(el("span", "chip off", "已停用"));
     if (STATUS[q.status]) head.appendChild(el("span", "chip " + (q.status === "error" ? "bad" : "busy"), STATUS[q.status]));
     li.appendChild(head);
@@ -282,6 +283,7 @@
     state.answers = q.answers.slice();
     drawAnswers();
     $("e-max").value = q.maxScore || "";
+    $("e-est").value = q.estMinutes || "";
     $("e-enabled").checked = q.enabled;
     $("e-files").textContent = "来源文件：" + q.sourceName + (q.answerSource === "ai" ? "。答案是 AI 判断的，请对照 PDF 确认。" : "");
     $("e-tag-filter").value = "";
@@ -328,9 +330,12 @@
     var year = $("e-year").value.trim(), max = $("e-max").value.trim();
     if (year && !/^\d{4}$/.test(year)) return setMsg("e-msg", "年度请填 4 位数字，或留空。");
     if (max && !/^\d{1,3}$/.test(max)) return setMsg("e-msg", "满分请填整数，或留空。");
+    var est = $("e-est").value.trim();
+    if (est && (!/^\d{1,2}$/.test(est) || Number(est) < 1 || Number(est) > 60)) return setMsg("e-msg", "预计用时请填 1–60 的整数（分钟），或留空。");
     var tags = Array.prototype.filter.call($("e-tags").querySelectorAll("input"), function (c) { return c.checked; }).map(function (c) { return c.value; });
     var type = $("e-type").value;
     var body = { year: year ? Number(year) : null, number: $("e-number").value, type: type, tags: tags, enabled: $("e-enabled").checked };
+    if (est && Number(est) !== q.estMinutes) body.estMinutes = Number(est);
     var rawParts = $("e-parts").value.trim();
     if (rawParts && !/^\d{1,2}$/.test(rawParts)) return setMsg("e-msg", "小问数量请填 1–30 的整数。");
     var parts = curParts();

@@ -183,8 +183,8 @@ async function updateQuestion(req, res, ctx, id) {
   const q = questionRow(id);
   const b = bankRow(q.bank_id);
   const body = await readJson(req);
-  const allowed = ['year', 'number', 'type', 'tags', 'answerKey', 'answers', 'partCount', 'maxScore', 'enabled'];
-  if (!Object.keys(body).length || Object.keys(body).some((k) => !allowed.includes(k))) throw httpError(400, 'BAD_FIELDS', '只能修改年度、题号、类型、知识点、答案、小问数量、满分和启用状态。');
+  const allowed = ['year', 'number', 'type', 'tags', 'answerKey', 'answers', 'partCount', 'maxScore', 'estMinutes', 'enabled'];
+  if (!Object.keys(body).length || Object.keys(body).some((k) => !allowed.includes(k))) throw httpError(400, 'BAD_FIELDS', '只能修改年度、题号、类型、知识点、答案、小问数量、满分、预计用时和启用状态。');
   const n = { year: q.year, number: q.number, qtype: q.qtype, tags: bank.parseArr(q.tags), answer_key: q.answer_key, answer_source: q.answer_source, max_score: q.max_score, enabled: q.enabled, rubric_file_id: q.rubric_file_id, part_count: q.part_count || 1, parts_checked: q.parts_checked };
   let answers = null;
   if ('year' in body) {
@@ -229,10 +229,16 @@ async function updateQuestion(req, res, ctx, id) {
     if (body.maxScore !== null && !(Number.isInteger(body.maxScore) && body.maxScore >= 1 && body.maxScore <= 100)) throw httpError(422, 'INVALID_SCORE', '满分必须是 1–100 的整数，或留空。');
     n.max_score = body.maxScore;
   }
+  let est = null;
+  if ('estMinutes' in body) {
+    if (!(Number.isInteger(body.estMinutes) && body.estMinutes >= 1 && body.estMinutes <= 60)) throw httpError(422, 'INVALID_EST', '预计用时必须是 1–60 的整数（分钟）。');
+    if (body.estMinutes !== q.est_minutes) est = body.estMinutes;
+  }
   if ('enabled' in body) { if (typeof body.enabled !== 'boolean') throw httpError(422, 'INVALID_ENABLED', '启用状态不正确。'); n.enabled = body.enabled ? 1 : 0; }
   const flags = bank.computeFlags(n);
   db.prepare(`UPDATE bq_questions SET year = ?, number = ?, qtype = ?, tags = ?, answer_key = ?, answer_source = ?, max_score = ?, enabled = ?, part_count = ?, parts_checked = ?, flags = ?, updated_at = ? WHERE id = ?`)
     .run(n.year, n.number, n.qtype, JSON.stringify(n.tags), n.answer_key, n.answer_source, n.max_score, n.enabled, n.part_count, n.parts_checked, JSON.stringify(flags), now(), id);
+  if (est !== null) db.prepare("UPDATE bq_questions SET est_minutes = ?, est_source = 'admin' WHERE id = ?").run(est, id);
   audit(ctx.account.username, 'bank_edit_question', b.name, `#${id}`);
   sendJson(res, 200, { question: bank.questionView(questionRow(id)) });
 }

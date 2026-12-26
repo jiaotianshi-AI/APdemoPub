@@ -526,6 +526,18 @@ CREATE TABLE IF NOT EXISTS bq_ai_results (
 );
 `);
 if (startVersion < 18) db.exec('PRAGMA user_version = 18');
+// 19 = 题库每题预计用时（分钟）及来源：ai（AI 估计）/ rule（按题型和满分的规则估算）/ admin（管理员改的）
+for (const [col, ddl] of [['est_minutes', 'INTEGER'], ['est_source', "TEXT NOT NULL DEFAULT ''"]]) {
+  if (!db.prepare('PRAGMA table_info(bq_questions)').all().some((c) => c.name === col)) db.exec(`ALTER TABLE bq_questions ADD COLUMN ${col} ${ddl}`);
+}
+if (startVersion < 19) {   // 老题先按规则补一个估计值（不调用 AI）
+  for (const r of db.prepare("SELECT id, qtype, part_count, max_score FROM bq_questions WHERE est_minutes IS NULL").all()) {
+    const parts = r.part_count || 1;
+    const m = r.qtype === 'mcq' ? Math.max(1, Math.round(parts * 1.5)) : Math.min(30, Math.max(6, r.max_score ? Math.round(r.max_score * 1.6) : 15));
+    db.prepare("UPDATE bq_questions SET est_minutes = ?, est_source = 'rule' WHERE id = ?").run(m, r.id);
+  }
+  db.exec('PRAGMA user_version = 19');
+}
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 
 // 事务辅助：fn 抛异常则回滚

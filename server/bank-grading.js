@@ -96,7 +96,7 @@ function finish(v, vocab, r, base) {
 // 家长页和推荐用的题目摘要（和“选题列表”同一格式）
 function publicQuestion(r) {
   const v = bank.questionView(r);
-  return { id: v.id, year: v.year, number: v.number, type: v.type, tags: v.tags, partCount: v.partCount, maxScore: v.maxScore, hasRubric: !!(v.rubricFileId && v.type === 'frq') || (v.type === 'frq' && v.extraRubricFileIds.length > 0), answersKnown: v.type === 'mcq' ? v.answers.every((a) => a) : null, questionFileIds: [v.questionFileId, ...v.extraQuestionFileIds], rubricFileIds: v.type === 'frq' ? [v.rubricFileId, ...v.extraRubricFileIds].filter(Boolean) : [] };
+  return { id: v.id, year: v.year, number: v.number, type: v.type, tags: v.tags, partCount: v.partCount, maxScore: v.maxScore, estMinutes: v.estMinutes, hasRubric: !!(v.rubricFileId && v.type === 'frq') || (v.type === 'frq' && v.extraRubricFileIds.length > 0), answersKnown: v.type === 'mcq' ? v.answers.every((a) => a) : null, questionFileIds: [v.questionFileId, ...v.extraQuestionFileIds], rubricFileIds: v.type === 'frq' ? [v.rubricFileId, ...v.extraRubricFileIds].filter(Boolean) : [] };
 }
 
 // 按薄弱知识点，在同一个题库里推荐练习题：先找带有同一个知识点的题；不够 5 道时，用“同一单元（知识点编号 N.x 的 N 相同）”的题补足，并标明是相关而不是同一知识点。

@@ -1882,7 +1882,7 @@ test("题库：连续几道题在一个 PDF 里（MC-Q04-Q08）→ 作为一个�
     { name: "2021_mcq_answers.pdf", data: textPdf("Answer key 1-5 ADDDC 6-10 AACCC") },
     { name: "2021_Q1.pdf", data: fakePdf("TAGS=4.3") },
     { name: "2021_Q1_scoring.pdf", data: textPdf("Question 1: Experimental design 9 points") },
-    { name: "2021_Q2.pdf", data: fakePdf("TAGS=6.4 MAX=6") },
+    { name: "2021_Q2.pdf", data: fakePdf("TAGS=6.4 MAX=6 EST=11") },
     { name: "2021_frq_answers.pdf", data: fakePdf("handwritten frq answers") }
   ]));
   const job = await waitJob(admin, b.id);
@@ -1896,6 +1896,7 @@ test("题库：连续几道题在一个 PDF 里（MC-Q04-Q08）→ 作为一个�
   const q1 = qs.find((q) => q.type === "frq" && q.number === "1"), q2 = qs.find((q) => q.type === "frq" && q.number === "2");
   expect([q1.maxScore, q1.flags]).toEqual([9, []]);                                  // AI 没给满分 → 从评分标准文字里读到 9 points
   expect(q2.maxScore).toBe(6);
+  expect([q1.estMinutes, q1.estSource, q2.estMinutes, q2.estSource, set.estMinutes, set.estSource]).toEqual([14, "rule", 11, "ai", 8, "rule"]);   // AI 给了就用 AI 的；没给按规则（9 分×1.6；5 个小问×1.5）
   expect(q2.rubricFileId).toBeTruthy();                                              // 年度 FRQ 答案文件当作评分标准
   expect(q2.flags).toEqual([]);
   expect(q1.rubricFileId).not.toBe(q2.rubricFileId);

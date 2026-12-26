@@ -103,8 +103,9 @@ function bankAnalyzeJson(allText, docsText) {
   const am = /ANSWER=([A-E])/.exec(docsText);
   const mx = /MAX=(\d+)/.exec(docsText);
   const pm = /PARTS=(\d+)/.exec(docsText);
+  const em = /EST=(\d+)/.exec(docsText);
   const asm = /ANSWERS=([A-E,]+)/.exec(docsText);
-  return JSON.stringify({ type: mcq ? "mcq" : "frq", year: 0, number: "", tags, answer: mcq ? (am ? am[1] : "B") : "", answers: asm ? asm[1].split(",") : [], part_count: pm ? Number(pm[1]) : 1, answer_found_in_pdf: !!(am || asm), max_score: !mcq && mx ? Number(mx[1]) : 0 });
+  return JSON.stringify({ type: mcq ? "mcq" : "frq", year: 0, number: "", tags, answer: mcq ? (am ? am[1] : "B") : "", answers: asm ? asm[1].split(",") : [], part_count: pm ? Number(pm[1]) : 1, answer_found_in_pdf: !!(am || asm), max_score: !mcq && mx ? Number(mx[1]) : 0, est_minutes: em ? Number(em[1]) : 0 });
 }
 const docsOf = (blocks) => blocks.filter((b) => b.type === "document" || b.type === "file").map((b) => b.text || "").join("\n");
 
