@@ -174,3 +174,12 @@ test.describe("退出登录与会话", () => {
     expect((await request.get("/api/me")).status()).toBe(401);
   });
 });
+
+test("扫描器发来的怪路径（引号、非 ASCII、换行）不会让服务器报错，仍正常返回", async ({ playwright, baseURL }) => {
+  const ctx = await playwright.request.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+  for (const p of ["/(X(A))/a:%E2%80%9D,1)%0D%0A/", "/x%22y/", "/%E2%80%9D/"]) {
+    const r = await ctx.get(p, { maxRedirects: 0 });
+    expect(r.status(), p).toBeLessThan(500);
+  }
+  expect((await ctx.get("/login")).status()).toBe(200);
+});

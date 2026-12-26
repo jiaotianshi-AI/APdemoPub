@@ -53,6 +53,8 @@ function sendText(res, status, text, headers) {
 }
 
 function redirect(res, location, headers) {
+  // 路径来自请求；扫描器会发带引号、换行、非 ASCII 的怪路径，放进 Location 会抛 ERR_INVALID_CHAR。只允许可见 ASCII，否则回首页
+  if (!/^[\x21-\x7e]+$/.test(String(location))) location = '/';
   res.writeHead(302, Object.assign({ Location: location, 'Cache-Control': 'no-store' }, headers || {}));
   res.end();
 }
