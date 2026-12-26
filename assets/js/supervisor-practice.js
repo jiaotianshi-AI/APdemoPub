@@ -64,7 +64,7 @@
     var checks = [];
     if (!d.banks.length) bl.appendChild(el("p", "muted", "题库里还没有题，请联系管理员先导入。"));
     d.banks.forEach(function (b) {
-      var lab = el("label", "day-opt"); var c = el("input"); c.type = "checkbox"; c.value = String(b.id); c.checked = w.bankIds.indexOf(b.id) >= 0;
+      var lab = el("label", "p-bank"); var c = el("input"); c.type = "checkbox"; c.value = String(b.id); c.checked = w.bankIds.indexOf(b.id) >= 0;
       lab.appendChild(c); lab.appendChild(document.createTextNode(" " + b.name + "（剩余 " + b.remaining + " / 共 " + b.total + " 题）"));
       if (b.remaining < 5) lab.appendChild(el("span", "low", " 快用完了"));
       bl.appendChild(lab); checks.push(c);

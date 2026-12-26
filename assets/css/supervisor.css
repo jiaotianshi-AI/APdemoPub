@@ -394,3 +394,5 @@ details.panel-block[open] > summary { margin-bottom: 6px; }
 .p-summary { margin-top: 10px; padding: 10px 12px; background: #f8fafc; border: 1px solid var(--c-border); border-radius: 12px; }
 .p-summary h4 { margin: 0 0 4px; }
 .p-weekly-act { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
+.p-bank { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px; border: 1px solid var(--c-border); border-radius: 10px; cursor: pointer; }
+.p-bank input[type="checkbox"] { width: 22px; height: 22px; margin: 0; flex: none; cursor: pointer; }

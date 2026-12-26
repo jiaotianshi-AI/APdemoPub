@@ -101,7 +101,10 @@ test("家长页“每日练习”面板：设置下周每天的时段和题库�
   await next.getByLabel("周一 结束时间").fill("20:00");
   await next.getByLabel("周三 开始时间").fill("19:30");
   await next.getByLabel("周三 结束时间").fill("20:15");
-  await next.getByLabel(new RegExp(bk.bankName)).check();
+  const cb = next.getByLabel(new RegExp(bk.bankName));
+  await expect(cb).toBeVisible();                                   // 复选框必须看得见（不是隐藏的按钮样式）
+  expect((await cb.boundingBox()).width).toBeGreaterThanOrEqual(20);
+  await cb.check();
   await next.getByRole("button", { name: "保存下周安排" }).click();
   await expect(page.locator("#p-msg")).toHaveText("已保存下周的安排。");
   const nw = dly.addDays(wkStart(today), 7);
