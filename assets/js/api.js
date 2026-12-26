@@ -107,6 +107,16 @@
           return res.json().catch(function () { return fail("BAD_DATA", "Invalid JSON"); });
         }, function () { return fail("NETWORK", "Network error"); });
     },
+    // 每日练习：今天的状态和下一次练习（开始时间、题目数量）
+    getPractice: function () {
+      if (isRemote()) return notImplemented("getPractice")();
+      return fetch(new URL("api/student/practice", document.baseURI).href, { cache: "no-store", credentials: "same-origin" })
+        .then(function (res) {
+          if (res.status === 401) { window.location.href = "/login"; return fail("UNAUTHENTICATED", "Please sign in."); }
+          if (!res.ok) return fail("HTTP_" + res.status, "Failed to load daily practice");
+          return res.json().catch(function () { return fail("BAD_DATA", "Invalid JSON"); });
+        }, function () { return fail("NETWORK", "Network error"); });
+    },
     getQaDemo: function () { return listItems("qa.sample.json", "getQaDemo"); },
     getCurrentUser: function () {
       if (isRemote()) return Promise.resolve(null);

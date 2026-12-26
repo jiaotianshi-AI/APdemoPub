@@ -1,0 +1,123 @@
+// 每日练习（页面）：学生练习页（选择题点选、FRQ 打字、提交、结果、中英文、手机、无障碍）和家长的“每日练习”面板（设置下周时段和题库）
+const { test, expect } = require("@playwright/test");
+const AxeBuilder = require("@axe-core/playwright").default;
+const { ANON, H, PASSWORD, makeUser, linkSupervisor, seedBank } = require("./helpers");
+const { db } = require("../server/db");
+const dly = require("../server/daily");
+
+test.use({ storageState: ANON });
+
+async function login(page, username) {
+  await page.context().clearCookies();
+  const res = await page.request.post("/api/login", { headers: H, data: { username, password: PASSWORD } });
+  expect(res.status()).toBe(200);
+}
+const hm = (m) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+const wkStart = (day) => dly.addDays(day, -((new Date(day + "T12:00:00Z").getUTCDay() + 6) % 7));
+const noHScroll = async (page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+async function setup({ parts = 1 } = {}) {
+  const sup = await makeUser("supervisor", "puisup");
+  const stu = await makeUser("student", "puistu", "AP Biology");
+  linkSupervisor(sup.id, stu.id);
+  const bk = seedBank(["u1.pdf", "u2.pdf", "u3.pdf"], { type: "mcq" });
+  db.prepare("UPDATE bq_questions SET est_minutes = 5, part_count = ?, answer_key = ?, tags = '[\"1.1 Alpha\"]' WHERE bank_id = ?").run(parts, parts > 1 ? Array(parts).fill("A").join(",") : "A", bk.bankId);
+  db.prepare("UPDATE bq_banks SET tags = '[\"1.1 Alpha\"]' WHERE id = ?").run(bk.bankId);
+  const lp = dly.localParts("America/Vancouver", new Date()); const nm = Number(lp.hm.slice(0, 2)) * 60 + Number(lp.hm.slice(3));
+  const st = Math.max(0, nm - 5), en = Math.min(1439, Math.max(st + 20, nm));
+  db.prepare("INSERT INTO pr_days (student_id, day, start_hm, end_hm) VALUES (?, ?, ?, ?)").run(stu.id, lp.day, hm(st), hm(en));
+  db.prepare("INSERT INTO pr_banks (student_id, week_start, bank_id) VALUES (?, ?, ?)").run(stu.id, wkStart(lp.day), bk.bankId);
+  return { sup, stu, bk, today: lp.day, minutes: en - st };
+}
+
+test("学生练习页：选择题点选项自动保存、切换题目、提交确认、看到每题得分；中英文；手机无横向滚动；无障碍", async ({ page }) => {
+  const { stu } = await setup({ parts: 2 });
+  await login(page, stu.username);
+  await page.goto("/apdemo/practice?lang=zh");
+  await expect(page.getByRole("heading", { name: "每日练习", level: 1 })).toBeVisible();
+  const nav = page.locator(".nav button");
+  await expect(nav.first()).toBeVisible({ timeout: 15000 });
+  const n = await nav.count();
+  expect(n).toBeGreaterThanOrEqual(1);
+  await expect(page.locator("fieldset.part")).toHaveCount(2);              // 每道题 2 个小问
+  await page.locator("fieldset.part").first().getByText("A", { exact: true }).click();
+  await page.locator("fieldset.part").nth(1).getByText("B", { exact: true }).click();
+  await expect(page.locator("#save-state")).toHaveText("已自动保存", { timeout: 5000 });
+  await expect(page.locator(".nav button").first()).toHaveClass(/done/);
+  const row = db.prepare("SELECT answer_text FROM pr_items i JOIN pr_sessions s ON s.id = i.session_id WHERE s.student_id = ? ORDER BY i.position LIMIT 1").get(stu.id);
+  expect(row.answer_text).toBe("A,B");
+  await page.getByRole("button", { name: "EN" }).click();
+  await expect(page.getByRole("heading", { name: "Daily Practice", level: 1 })).toBeVisible();
+  await expect(page.locator("#submit-btn")).toHaveText("Submit today's practice");
+  await page.getByRole("button", { name: "中文" }).click();
+  // 手机尺寸
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noHScroll(page);
+  const box = await page.locator("#submit-btn").boundingBox();
+  expect(box.height).toBeGreaterThanOrEqual(44);
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => v.id)).toEqual([]);
+  // 提交
+  await page.locator("#submit-btn").click();
+  await expect(page.locator("#confirm-message")).toContainText("提交后就不能再修改了");
+  await page.locator("#confirm-ok").click();
+  await expect(page.locator(".res-item").first()).toBeVisible({ timeout: 15000 });
+  await expect(page.locator(".res-item").first()).toContainText("得分", { timeout: 20000 });
+  await expect(page.locator("#today")).toContainText("今天的练习已提交");
+  await noHScroll(page);
+  // 历史里出现今天
+  await expect(page.locator("#hist li")).toHaveCount(1);
+});
+
+test("学生练习页：今天没有安排 / 没选题库 的提示；下一次练习显示时间和约几题", async ({ page }) => {
+  const stu = await makeUser("student", "puistu2", "AP Biology");
+  await login(page, stu.username);
+  await page.goto("/apdemo/practice?lang=zh");
+  await expect(page.locator("#today")).toContainText("今天没有安排练习");
+  const lp = dly.localParts("America/Vancouver", new Date());
+  const tomorrow = dly.addDays(lp.day, 1);
+  const bk = seedBank(["n1.pdf", "n2.pdf"], { type: "mcq" });
+  db.prepare("UPDATE bq_questions SET est_minutes = 5 WHERE bank_id = ?").run(bk.bankId);
+  db.prepare("INSERT INTO pr_days (student_id, day, start_hm, end_hm) VALUES (?, ?, '19:00', '19:30')").run(stu.id, tomorrow);
+  db.prepare("INSERT INTO pr_banks (student_id, week_start, bank_id) VALUES (?, ?, ?)").run(stu.id, wkStart(tomorrow), bk.bankId);
+  await page.goto("/apdemo/practice?lang=zh");
+  await expect(page.locator("#today")).toContainText("下一次练习");
+  await expect(page.locator("#today")).toContainText("19:00–19:30");
+  await expect(page.locator("#today")).toContainText("约 2 题");
+  await page.goto("/apdemo/practice?lang=en");
+  await expect(page.locator("#today")).toContainText("Next practice");
+});
+
+test("家长页“每日练习”面板：设置下周每天的时段和题库、保存后显示；看练习记录", async ({ page }) => {
+  const { sup, stu, bk, today } = await setup();
+  await login(page, sup.username);
+  await page.goto("/supervisor");
+  await page.getByRole("button", { name: new RegExp(stu.username) }).click();
+  await expect(page.locator("#p-panel")).toBeVisible();
+  await expect(page.locator("#p-sum")).toContainText("下一次");
+  const next = page.locator(".p-week").nth(1);
+  await expect(next.locator("legend")).toContainText("下周");
+  await next.getByLabel("周一 开始时间").fill("19:00");
+  await next.getByLabel("周一 结束时间").fill("20:00");
+  await next.getByLabel("周三 开始时间").fill("19:30");
+  await next.getByLabel("周三 结束时间").fill("20:15");
+  await next.getByLabel(new RegExp(bk.bankName)).check();
+  await next.getByRole("button", { name: "保存下周安排" }).click();
+  await expect(page.locator("#p-msg")).toHaveText("已保存下周的安排。");
+  const nw = dly.addDays(wkStart(today), 7);
+  expect(db.prepare("SELECT day, start_hm, end_hm FROM pr_days WHERE student_id = ? AND day >= ? ORDER BY day").all(stu.id, nw)).toEqual([
+    { day: nw, start_hm: "19:00", end_hm: "20:00" }, { day: dly.addDays(nw, 2), start_hm: "19:30", end_hm: "20:15" }]);
+  expect(db.prepare("SELECT bank_id FROM pr_banks WHERE student_id = ? AND week_start = ?").all(stu.id, nw)).toEqual([{ bank_id: bk.bankId }]);
+  // 错误提示：时段太短
+  await next.getByLabel("周一 结束时间").fill("19:03");
+  await next.getByRole("button", { name: "保存下周安排" }).click();
+  await expect(page.locator("#p-msg")).toContainText("10 到 240 分钟");
+  // 重新进入后设置还在；手机无横向滚动
+  await page.reload();
+  await page.getByRole("button", { name: new RegExp(stu.username) }).click();
+  await expect(page.locator(".p-week").nth(1).getByLabel("周三 开始时间")).toHaveValue("19:30");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noHScroll(page);
+  const axe = await new AxeBuilder({ page }).include("#p-panel").analyze();
+  expect(axe.violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => v.id)).toEqual([]);
+});

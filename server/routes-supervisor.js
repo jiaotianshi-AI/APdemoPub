@@ -500,6 +500,7 @@ module.exports = async function supervisorApi(req, res, pathname, ctx) {
   const m = (re) => re.exec(pathname);
   let r;
   if (pathname.startsWith('/api/supervisor/writing/')) return writing.handle(req, res, pathname, ctx);
+  if (pathname.startsWith('/api/supervisor/practice/')) return require('./routes-practice').supervisor(req, res, pathname, ctx);
   if (pathname.startsWith('/api/supervisor/daily/')) return dailyQ.handle(req, res, pathname, ctx);
   if (pathname.startsWith('/api/supervisor/bank/')) return supBank(req, res, pathname, ctx);
   if (pathname === '/api/supervisor/students' && req.method === 'GET') return listStudents(res, ctx);

@@ -1,0 +1,19 @@
+.practice .nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.practice .nav button { min-width: 48px; min-height: 48px; padding: 0 12px; border: 1px solid #94a3b8; border-radius: 12px; background: var(--c-card); font: inherit; font-weight: 700; cursor: pointer; }
+.practice .nav button[aria-current="true"] { background: var(--c-primary); border-color: var(--c-primary); color: #ffffff; }
+.practice .nav button.done { border-color: var(--c-ok); }
+.practice .timer { margin: 8px 0 0; color: var(--c-muted); font-size: 0.9375rem; }
+.practice .parts { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.practice fieldset.part { margin: 0; padding: 8px 12px; border: 1px solid var(--c-border); border-radius: 12px; }
+.practice fieldset.part legend { padding: 0 6px; font-weight: 700; }
+.practice .choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.practice .choices label { display: inline-flex; align-items: center; justify-content: center; min-width: 52px; min-height: 48px; border: 1px solid #94a3b8; border-radius: 12px; font-weight: 700; cursor: pointer; }
+.practice .choices label:has(input:checked) { background: var(--c-primary); border-color: var(--c-primary); color: #ffffff; }
+.practice .choices input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.practice .choices label:has(input:focus-visible) { outline: 3px solid var(--c-primary-dark); outline-offset: 2px; }
+.practice .res-item { margin-top: 14px; padding: 12px; border: 1px solid var(--c-border); border-radius: 12px; background: #ffffff; }
+.practice .res-item h3 { margin: 0 0 4px; font-size: 1rem; }
+.practice .summary { margin-top: 14px; padding: 12px; border-radius: 12px; background: #f8fafc; border: 1px solid var(--c-border); line-height: 1.6; }
+.practice .summary h3 { margin: 0 0 4px; font-size: 1rem; color: var(--c-primary-dark); }
+.practice .summary ul { margin: 4px 0; padding-left: 1.2em; }
+.practice .why { margin: 6px 0 0; color: var(--c-muted); font-size: 0.9375rem; }

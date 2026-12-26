@@ -538,6 +538,61 @@ if (startVersion < 19) {   // 老题先按规则补一个估计值（不调用 A
   }
   db.exec('PRAGMA user_version = 19');
 }
+// 20 = 每日练习：家长排每周的练习时段（每天一个）和题库；每天一次练习（pr_sessions）里的题（pr_items）；AI 的每日 / 每周总结
+db.exec(`
+CREATE TABLE IF NOT EXISTS pr_banks (          -- 某一周（周一开始）可用来练习的题库
+  student_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  week_start TEXT NOT NULL,
+  bank_id INTEGER NOT NULL REFERENCES bq_banks(id) ON DELETE CASCADE,
+  PRIMARY KEY (student_id, week_start, bank_id)
+);
+CREATE TABLE IF NOT EXISTS pr_days (           -- 某一天可以练习的时段（学生当地时间）；没有记录 = 当天不练习
+  student_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  start_hm TEXT NOT NULL,
+  end_hm TEXT NOT NULL,
+  PRIMARY KEY (student_id, day)
+);
+CREATE TABLE IF NOT EXISTS pr_sessions (       -- 某天的一次练习
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','submitted')),
+  start_hm TEXT NOT NULL,
+  end_hm TEXT NOT NULL,
+  budget_minutes INTEGER NOT NULL,
+  picked_by TEXT NOT NULL DEFAULT 'program',   -- ai | program
+  pick_reason TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  started_at TEXT,
+  submitted_at TEXT,
+  UNIQUE (student_id, day)
+);
+CREATE TABLE IF NOT EXISTS pr_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id INTEGER NOT NULL REFERENCES pr_sessions(id) ON DELETE CASCADE,
+  question_id INTEGER NOT NULL REFERENCES bq_questions(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  answer_text TEXT NOT NULL DEFAULT '',
+  seconds INTEGER NOT NULL DEFAULT 0,
+  grade_status TEXT NOT NULL DEFAULT '' CHECK (grade_status IN ('','pending','running','ok','error')),
+  result TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  UNIQUE (session_id, question_id)
+);
+CREATE TABLE IF NOT EXISTS pr_summaries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  student_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('daily','weekly')),
+  period TEXT NOT NULL,                        -- daily：日期；weekly：这一周周一的日期
+  content TEXT NOT NULL,                       -- JSON（英文）
+  model TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  UNIQUE (student_id, kind, period)
+);
+`);
+if (startVersion < 20) db.exec('PRAGMA user_version = 20');
+
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 
 // 事务辅助：fn 抛异常则回滚

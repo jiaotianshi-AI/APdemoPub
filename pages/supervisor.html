@@ -97,6 +97,19 @@
       <!-- AP 板块的学生：每日一题（日程和范围、题库、作答记录） -->
       <div id="daily-area" hidden>
         <p id="d-banner" class="care-banner" role="status" hidden></p>
+        <details class="panel-block" id="p-panel" open>
+          <summary><h2 id="p-title">每日练习</h2><span class="panel-sum" id="p-sum"></span></summary>
+          <p class="hint">每周日为下一周设好：每天可以练习的时段，和可用的题库（以整个题库为单位，孩子做过的题不会再出）。练习开始前 <span id="p-lead">20</span> 分钟，系统按孩子的薄弱知识点、时段长度和每题预计用时，从剩余题里挑好题目。随时可以改，当天已经生成的练习不再改时段。</p>
+          <div id="p-weeks"></div>
+          <h3 class="p-h">练习记录</h3>
+          <ul id="p-sessions" class="p-list"></ul>
+          <p id="p-sessions-empty" class="muted" hidden>还没有练习记录。</p>
+          <h3 class="p-h">每周总结（AI，英文）</h3>
+          <div class="p-weekly-act"><button type="button" class="btn" id="p-gen-this">生成本周总结</button><button type="button" class="btn" id="p-gen-last">生成上周总结</button></div>
+          <div id="p-weekly"></div>
+          <p id="p-msg" class="msg" role="status" hidden></p>
+        </details>
+
         <details class="panel-block" id="d-sched-panel">
           <summary><h2 id="d-sched-title">每日一题设置</h2><span class="panel-sum" id="d-sched-sum"></span></summary>
           <p class="hint">每天自动给孩子推一道题库里还没做过的题（先随机选）。没做完的题会一直保留，孩子做完之前不会推新的；每天最多推一道。</p>
@@ -322,6 +335,7 @@
   <script src="/assets/js/bank-result.js"></script>
   <script src="/assets/js/supervisor.js"></script>
   <script src="/assets/js/supervisor-daily.js"></script>
+  <script src="/assets/js/supervisor-practice.js"></script>
   <script src="/assets/js/supervisor-analysis.js"></script>
   <script src="/assets/js/note-fab.js"></script>
 </body>

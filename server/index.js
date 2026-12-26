@@ -31,7 +31,8 @@ const ROLE_FILES = {
   '/assets/css/supervisor.css': 'supervisor', '/assets/js/supervisor.js': 'supervisor',
   '/assets/css/exam.css': 'student', '/assets/js/exam.js': 'student',
   '/assets/css/daily.css': 'student', '/assets/js/daily.js': 'student', '/assets/js/pdf-view.js': 'student',
-  '/assets/js/supervisor-daily.js': 'supervisor',
+  '/assets/js/supervisor-daily.js': 'supervisor', '/assets/js/supervisor-practice.js': 'supervisor',
+  '/assets/js/practice.js': 'student', '/assets/css/practice.css': 'student',
   '/assets/js/supervisor-analysis.js': 'supervisor',
   '/assets/js/supervisor-grading.js': 'supervisor', '/assets/js/bank-result.js': 'supervisor', '/assets/css/supervisor-grading.css': 'supervisor',
   '/assets/css/admin-bank.css': 'admin', '/assets/js/admin-bank.js': 'admin',
@@ -46,6 +47,7 @@ const LEGACY = { '/': '', '/index.html': '', '/exam': '/exam' };
 const PAGE_ROUTES = {
   // 学习板块：AP 自学（apdemo）、写作（writing）。学生只能进入自己所属的板块
   '/apdemo': { role: 'student', direction: 'apdemo', file: path.join(config.root, 'index.html'), ownCsp: true }, // 学生页自带 meta CSP（需允许 YouTube）
+  '/apdemo/practice': { role: 'student', direction: 'apdemo', file: path.join(PAGES, 'practice.html'), csp: EXAM_CSP },
   '/apdemo/daily': { role: 'student', direction: 'apdemo', file: path.join(PAGES, 'daily.html'), csp: EXAM_CSP },
   '/apdemo/exam': { role: 'student', direction: 'apdemo', file: path.join(PAGES, 'exam.html'), csp: EXAM_CSP },
   '/writing': { role: 'student', direction: 'writing', file: path.join(PAGES, 'writing.html'), csp: WRITING_HOME_CSP }, // 需允许 YouTube
@@ -199,7 +201,9 @@ auth.purgeExpiredSessions();
 files.gcFiles(24 * 60);
 attempts.finalizeOverdue();
 require('./bank').resume(); // 题库导入：上次没做完的接着做
-require('./bank-autograde').resume(); // 题库测试的 AI 自动评分：上次没做完的接着做
+require('./bank-autograde').resume();
+require('./practice').resume(); // 每日练习：没评完的题接着评
+setInterval(() => { require('./practice').tick().catch((e) => console.error('[error] practice tick', e && e.message)); }, 60 * 1000).unref(); // 每分钟：提前 20 分钟选题、自动提交过期练习、周日生成每周总结
 setInterval(() => { auth.purgeExpiredSessions(); files.gcFiles(24 * 60); }, 3600 * 1000).unref();
 setInterval(() => { try { attempts.finalizeOverdue(); } catch (e) { console.error('[error] finalizeOverdue', e.message); } }, 30 * 1000).unref(); // 到时自动提交（没人访问时也会处理）
 

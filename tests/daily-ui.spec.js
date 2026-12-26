@@ -3,7 +3,8 @@ const { test, expect } = require("@playwright/test");
 const AxeBuilder = require("@axe-core/playwright").default;
 const fs = require("fs");
 const path = require("path");
-const { ANON, H, PASSWORD, makeUser, linkSupervisor, loginCtx, uploadPdf, pdf } = require("./helpers");
+const { ANON, H, PASSWORD, makeUser, linkSupervisor, loginCtx, uploadPdf, pdf, seedBank } = require("./helpers");
+const dailyMod = require("../server/daily");
 
 test.use({ storageState: ANON });
 const { db } = require("../server/db");
@@ -31,19 +32,29 @@ const noAi = (id) => db.prepare("UPDATE dq_assignments SET ai_tries = 10 WHERE s
 const noHScroll = async (page) => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 const shot = async (page, name) => { fs.mkdirSync(shotDir, { recursive: true }); await page.screenshot({ path: path.join(shotDir, name + ".png"), fullPage: true }); };
 
-test("学生首页：每日一题入口卡片随状态变化（还没设置 / 今天的题 / 已提交 / 已评分）", async ({ page, playwright, baseURL }) => {
+test("学生首页：“每日练习”卡片随状态变化（没有安排 / 可以开始）；旧的“每日一题”入口仍在", async ({ page, playwright, baseURL }) => {
   const { stu, s } = await scenario(playwright, baseURL, { schedule: false });
   await login(page, stu.username);
   await page.goto("/apdemo?lang=zh");
-  await expect(page.locator("#mod-progress #h-daily")).toHaveText("每日一题"); // 并入“进度和测试”卡片
+  await expect(page.locator("#mod-progress #h-daily")).toHaveText("每日练习"); // 并入“进度和测试”卡片
   await expect(page.locator("#mod-daily")).toHaveCount(0);
-  await expect(page.locator("#daily-line")).toHaveText("家长还没有设置每日一题");
+  await expect(page.locator("#daily-line")).toHaveText("今天没有练习安排");
+  await expect(page.locator("#daily-stat")).toHaveText("还没有安排");
   await expect(page.locator("#daily-go")).toHaveCount(0);
+  await expect(page.locator("#daily-past")).toHaveText("每日一题（旧）");
+  await expect(page.locator("#daily-past")).toHaveAttribute("href", /\/apdemo\/daily/);
+  // 家长给今天排了练习（现在在时段里），题库里有题
+  const bk = seedBank(["p1.pdf", "p2.pdf", "p3.pdf"], { type: "mcq" });
+  db.prepare("UPDATE bq_questions SET est_minutes = 5 WHERE bank_id = ?").run(bk.bankId);
+  const lp = dailyMod.localParts("America/Vancouver", new Date()); const nm = Number(lp.hm.slice(0, 2)) * 60 + Number(lp.hm.slice(3));
+  const hmOf = (m) => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+  const st = Math.max(0, nm - 5);
+  db.prepare("INSERT INTO pr_days (student_id, day, start_hm, end_hm) VALUES (?, ?, ?, ?)").run(stu.id, lp.day, hmOf(st), hmOf(Math.min(1439, Math.max(st + 20, nm))));
+  db.prepare("INSERT INTO pr_banks (student_id, week_start, bank_id) VALUES (?, ?, ?)").run(stu.id, dailyMod.addDays(lp.day, -((new Date(lp.day + "T12:00:00Z").getUTCDay() + 6) % 7)), bk.bankId);
   await s.put(`/api/supervisor/daily/students/${stu.id}/settings`, { headers: H, data: { time: "00:00", days: 127, paused: false, units: [] } });
   await page.goto("/apdemo?lang=zh");
-  await expect(page.locator("#daily-line")).toHaveText("今天的题还没做完");
-  await expect(page.locator("#daily-go")).toHaveText("马上做题");
-  await expect(page.locator("#daily-stat")).toHaveText("还没有完成过题");
+  await expect(page.locator("#daily-line")).toHaveText(/现在可以开始练习了|正在为你选题/);
+  await expect(page.locator("#daily-go")).toHaveText(/开始练习|查看/);
   // 安排一场测试，截图里能看到进度条和“每周一测”的内容
   const mk = await s.post("/api/supervisor/assessments", { headers: H, data: { studentIds: [stu.id], scheduledWall: "2031-03-15T15:00", subject: "AP Biology", unit: "Review", unitStartDate: "2026-11-01", questionFileIds: [(await uploadPdf(s, "t.pdf", "T")).id] } });
   expect(mk.status()).toBe(201);
@@ -68,44 +79,31 @@ test("学生首页：每日一题入口卡片随状态变化（还没设置 / �
   await shot(page, "home-mobile-zh");
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/apdemo?lang=en");
-  await expect(page.locator("#daily-line")).toHaveText("Today's question is waiting");
-  await expect(page.locator("#daily-go")).toHaveText("Start now");
+  await expect(page.locator("#daily-line")).toHaveText(/You can start practising now|Picking your questions/);
+  await expect(page.locator("#daily-go")).toHaveText(/Start practice|View/);
+  const t = await loginCtx(playwright, baseURL, stu.username);
+  await t.get("/api/student/daily");   // 旧的每日一题：第一次打开时推出今天的题
   const id = db.prepare("SELECT id FROM dq_assignments WHERE student_id = ?").get(stu.id).id;
   noAi(stu.id);
-  const t = await loginCtx(playwright, baseURL, stu.username);
   await t.put(`/api/student/daily/${id}/answer`, { headers: H, data: { text: "ans" } });
   await t.post(`/api/student/daily/${id}/submit`, { headers: H, data: {} });
-  await page.goto("/apdemo?lang=zh");
-  await expect(page.locator("#daily-line")).toHaveText("已提交，等待评分");
-  await expect(page.locator("#daily-stat")).toHaveText("已坚持完成 1 道题"); // 还没有评分，没有平均分
   await s.put(`/api/supervisor/daily/assignments/${id}/grade`, { headers: H, data: { score: 4, comment: "", rubricReleased: false } });
-  await page.goto("/apdemo?lang=zh");
-  await expect(page.locator("#daily-line")).toHaveText("今天得分：4 / 5");
-  await expect(page.locator("#daily-stat")).toHaveText("已坚持完成 1 道题，平均分 4.0 分");
-  await page.goto("/apdemo?lang=en");
-  await expect(page.locator("#daily-stat")).toHaveText("Completed 1 questions so far, average score 4.0");
-  await page.goto("/apdemo?lang=zh");
-  await expect(page.locator("#daily-go")).toHaveText("查看");
-  await shot(page, "home-graded-zh");
   // “过往题目”按钮：进入每日一题页的过往题目列表，可以展开看以前的题
-  await page.locator("#daily-past").click();
-  await expect(page).toHaveURL(/\/apdemo\/daily\?lang=zh#past$/);
+  await page.goto("/apdemo/daily?lang=zh#past");
   await expect(page.getByRole("heading", { name: "过往题目" })).toBeVisible();
   await expect(page.locator(".hist details").first().locator("summary")).toContainText("4 / 5");
   await page.locator(".hist details").first().locator("summary").click();
   await expect(page.locator(".hist details").first().locator(".mine-ans")).toContainText("ans");
   await shot(page, "past-zh");
   await page.goto("/apdemo?lang=en");
-  await expect(page.locator("#daily-past")).toHaveText("Past questions");
+  await expect(page.locator("#daily-past")).toHaveText("Daily Question (old)");
   await t.dispose(); await s.dispose();
 });
 
 test("每日一题页（中文）：打开题目、打字自动保存、提交确认、等评分、评分后看到分数和反馈；过往记录可展开", async ({ page, playwright, baseURL }) => {
   const { stu, s } = await scenario(playwright, baseURL);
   await login(page, stu.username);
-  await page.goto("/apdemo?lang=zh");
-  await page.locator("#daily-go").click();
-  await expect(page).toHaveURL(/\/apdemo\/daily/);
+  await page.goto("/apdemo/daily?lang=zh");
   noAi(stu.id);
   await expect(page.getByRole("heading", { name: "每日一题", level: 1 })).toBeVisible();
   await expect(page.locator(".q-title")).toContainText("EGFR 信号");
@@ -191,7 +189,7 @@ test("手机竖屏（390px）：每日一题页无横向滚动，按钮够大，
   await login(page, stu.username);
   await page.goto("/apdemo?lang=zh");
   await noHScroll(page);
-  await page.locator("#daily-go").click();
+  await page.goto("/apdemo/daily?lang=zh");
   await expect(page.locator("#answer")).toBeVisible();
   noAi(stu.id);
   await noHScroll(page);

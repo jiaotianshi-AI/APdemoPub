@@ -372,3 +372,25 @@ details.panel-block[open] > summary { margin-bottom: 6px; }
 .ai-reports > h3 { font-size: 1rem; color: var(--c-primary-dark); }
 .ai-report { border: 1px solid var(--c-border); border-radius: 12px; padding: 4px 12px 12px; margin-top: 8px; }
 .ai-report > summary { min-height: 44px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+
+/* ---------- 每日练习面板（AP 学生） ---------- */
+.p-h { margin: 18px 0 6px; font-size: 1rem; }
+.p-h2 { margin: 10px 0 4px; font-weight: 700; }
+.p-week { margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--c-border); border-radius: 12px; }
+.p-week legend { padding: 0 6px; font-weight: 700; }
+.p-days { display: flex; flex-direction: column; gap: 6px; }
+.p-day { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.p-dname { min-width: 8em; }
+.p-day input[type="time"] { min-height: 44px; font: inherit; padding: 0 8px; border: 1px solid #94a3b8; border-radius: 10px; }
+.p-note { color: var(--c-muted); font-size: 0.9375rem; }
+.p-banks { margin-top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.p-banks .low, .p-week .low { color: var(--c-danger); font-weight: 600; }
+.p-week > .btn { margin-top: 12px; }
+.p-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.p-sess summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.p-item { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--c-border); border-radius: 10px; }
+.p-ans { white-space: pre-wrap; word-break: break-word; background: #f8fafc; padding: 8px; border-radius: 8px; margin: 6px 0; }
+.p-fb, .p-summary p { line-height: 1.55; }
+.p-summary { margin-top: 10px; padding: 10px 12px; background: #f8fafc; border: 1px solid var(--c-border); border-radius: 12px; }
+.p-summary h4 { margin: 0 0 4px; }
+.p-weekly-act { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }

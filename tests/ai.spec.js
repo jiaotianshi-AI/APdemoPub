@@ -2278,3 +2278,261 @@ test("题库测试自动评分：页面——家长打开“查看学生答题�
   expect(axe.violations.map((v) => v.id + ": " + v.nodes.map((n) => n.html.slice(0, 80)).join(" | "))).toEqual([]);
   await s.admin.dispose();
 });
+
+/* ================= 每日练习：家长排每周的时段和题库；提前选题；学生作答、提交、评分；每日 / 每周总结 ================= */
+const prac = require("../server/practice");
+const dly = require("../server/daily");
+const { seedBank } = require("./helpers");
+const nowLocal = (tz) => { const lp = dly.localParts(tz || "America/Vancouver", new Date()); const [h, m] = lp.hm.split(":").map(Number); return { day: lp.day, min: h * 60 + m, dow: lp.dow }; };
+const hm = (min) => String(Math.floor(min / 60)).padStart(2, "0") + ":" + String(min % 60).padStart(2, "0");
+const wkStart = (day) => dly.addDays(day, -prac.dowOf(day));
+
+async function practiceSetup(playwright, baseURL, request, { mcq = 4, frq = 2, est = 5 } = {}) {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const sup = await makeUser("supervisor", "prsup");
+  const stu = await makeUser("student", "prstu", "AP Biology");
+  linkSupervisor(sup.id, stu.id);
+  const m = seedBank(Array.from({ length: mcq }, (_, i) => `m${i + 1}.pdf`), { type: "mcq" });
+  const f = seedBank(Array.from({ length: frq }, (_, i) => `f${i + 1}.pdf`), { type: "frq", rubric: true });
+  const tags = ["1.1 Alpha", "1.2 Beta", "2.1 Gamma"];
+  for (const b of [m, f]) {
+    gdb.prepare("UPDATE bq_banks SET tags = ? WHERE id = ?").run(JSON.stringify(tags), b.bankId);
+    b.questions.forEach((q, i) => gdb.prepare("UPDATE bq_questions SET tags = ?, est_minutes = ?, est_source = 'admin' WHERE id = ?").run(JSON.stringify([tags[i % 3]]), est, q.id));
+  }
+  const sctx = await loginCtx(playwright, baseURL, sup.username);
+  const tctx = await loginCtx(playwright, baseURL, stu.username);
+  const tz = "America/Vancouver";
+  const plan = (day, start, end, banks) => {
+    gdb.prepare("INSERT INTO pr_days (student_id, day, start_hm, end_hm) VALUES (?, ?, ?, ?) ON CONFLICT(student_id, day) DO UPDATE SET start_hm = excluded.start_hm, end_hm = excluded.end_hm").run(stu.id, day, start, end);
+    gdb.prepare("DELETE FROM pr_banks WHERE student_id = ? AND week_start = ?").run(stu.id, wkStart(day));
+    for (const b of banks) gdb.prepare("INSERT INTO pr_banks (student_id, week_start, bank_id) VALUES (?, ?, ?)").run(stu.id, wkStart(day), b);
+  };
+  // 当前时刻在时段里（开始 = 现在 − 15 分钟，限制在当天内）
+  const planNow = (banks, len = 20) => { const n = nowLocal(tz); const s = Math.max(0, n.min - 5); const e = Math.min(1439, Math.max(s + len, n.min)); plan(n.day, hm(s), hm(e), banks); return { day: n.day, start: hm(s), end: hm(e), minutes: e - s }; };
+  const get = async () => (await (await tctx.get("/api/student/practice")).json());
+  const ready = async () => { for (let i = 0; i < 60; i++) { const d = await get(); if (d.state === "ready" || d.state === "submitted") return d; await new Promise((r) => setTimeout(r, 250)); } throw new Error("练习没有生成"); };
+  return { admin, sup, stu, m, f, sctx, tctx, tz, plan, planNow, get, ready, tags };
+}
+const qIdOf = (s, it) => gdb.prepare("SELECT question_id FROM pr_items WHERE id = ?").get(it.id).question_id;
+
+test("每日练习（家长设置）：本周 / 下周的时段和题库；校验；已生成的当天不能再改；只能管自己的学生，学生不能用", async ({ playwright, baseURL, request }) => {
+  const s = await practiceSetup(playwright, baseURL, request);
+  const n = nowLocal(); const ws = wkStart(n.day), nw = dly.addDays(ws, 7);
+  const base = `/api/supervisor/practice/students/${s.stu.id}`;
+  const put = (week, data) => s.sctx.put(`${base}/weeks/${week}`, { headers: H, data });
+  const body = (w) => ({ days: [0, 1, 2].map((i) => ({ day: dly.addDays(w, i), start: "19:00", end: "20:00" })).concat([{ day: dly.addDays(w, 3), start: "", end: "" }]), bankIds: [s.m.bankId] });
+  // 下周：保存成功，能读回
+  let r = await put(nw, body(nw));
+  expect(r.status(), await r.text()).toBe(200);
+  let d = await r.json();
+  expect(d.nextWeek.days.map((x) => x.start)).toEqual(["19:00", "19:00", "19:00", "", "", "", ""]);
+  expect(d.nextWeek.bankIds).toEqual([s.m.bankId]);
+  expect(d.banks.find((b) => b.id === s.m.bankId)).toMatchObject({ total: 4, remaining: 4 });
+  // 再改：去掉周三，换题库
+  d = await (await put(nw, { days: body(nw).days.slice(0, 2), bankIds: [s.f.bankId, s.m.bankId] })).json();
+  expect(d.nextWeek.days.map((x) => x.start)).toEqual(["19:00", "19:00", "", "", "", "", ""]);
+  expect(d.nextWeek.bankIds.sort()).toEqual([s.f.bankId, s.m.bankId].sort());
+  // 校验
+  const bad = (data, week) => put(week || nw, data);
+  expect((await bad({ days: [{ day: nw, start: "19:00", end: "19:05" }], bankIds: [] })).status()).toBe(422);          // 太短
+  expect((await bad({ days: [{ day: nw, start: "10:00", end: "15:00" }], bankIds: [] })).status()).toBe(422);          // 太长
+  expect((await bad({ days: [{ day: nw, start: "9", end: "10:00" }], bankIds: [] })).status()).toBe(422);
+  expect((await bad({ days: [{ day: dly.addDays(nw, 9), start: "19:00", end: "20:00" }], bankIds: [] })).status()).toBe(422);   // 不在这一周
+  expect((await bad({ days: [], bankIds: [999999] })).status()).toBe(422);
+  expect((await bad({ days: [], bankIds: ["1"] })).status()).toBe(422);
+  expect((await put(dly.addDays(nw, 1), { days: [], bankIds: [] })).status()).toBe(422);                              // 不是周一
+  expect((await put(dly.addDays(ws, -7), { days: [], bankIds: [] })).status()).toBe(422);                             // 过去的周
+  expect((await put(dly.addDays(ws, 28), { days: [], bankIds: [] })).status()).toBe(422);                             // 太远
+  // 今天已经生成了练习：时段不能再改，但题库可以改
+  s.planNow([s.m.bankId]);
+  await s.ready();
+  const before = gdb.prepare("SELECT start_hm, end_hm FROM pr_days WHERE student_id = ? AND day = ?").get(s.stu.id, n.day);
+  r = await put(ws, { days: [{ day: n.day, start: "01:00", end: "02:00" }], bankIds: [s.f.bankId] });
+  expect(r.status()).toBe(200);
+  expect(gdb.prepare("SELECT start_hm, end_hm FROM pr_days WHERE student_id = ? AND day = ?").get(s.stu.id, n.day)).toEqual(before);
+  expect((await r.json()).thisWeek.bankIds).toEqual([s.f.bankId]);
+  // 权限：别的家长 404；学生 403；未登录 401
+  const other = await makeUser("supervisor", "prother");
+  const octx = await loginCtx(playwright, baseURL, other.username);
+  expect((await octx.get(base)).status()).toBe(404);
+  expect((await octx.put(`${base}/weeks/${nw}`, { headers: H, data: body(nw) })).status()).toBe(404);
+  expect((await s.tctx.get(base)).status()).toBe(403);
+  expect((await (await playwright.request.newContext({ baseURL, storageState: ANON })).get("/api/student/practice")).status()).toBe(401);
+  // 写作学生不能排每日练习
+  const w = await makeWritingStudent();
+  linkSupervisor(s.sup.id, w.id);
+  expect((await s.sctx.get(`/api/supervisor/practice/students/${w.id}`)).status()).toBe(422);
+  await s.admin.dispose();
+});
+
+test("每日练习（学生）：没安排 / 没选题库 / 还没到时间（预计题数）/ 时段已过 / 题库用完 的状态", async ({ playwright, baseURL, request }) => {
+  const s = await practiceSetup(playwright, baseURL, request);
+  const n = nowLocal();
+  expect((await s.get()).state).toBe("no_plan");
+  s.plan(n.day, hm(Math.max(0, n.min - 15)), hm(Math.min(1439, n.min + 30)), []);
+  expect((await s.get()).state).toBe("no_bank");
+  // 题库里的题都做过了（作答记录里有）→ exhausted
+  const all = [...s.m.questions, ...s.f.questions];
+  all.forEach((q) => gdb.prepare("INSERT INTO bq_attempts (question_id, bank_id, student_id, student_name, source, answered_at) VALUES (?, ?, ?, ?, 'test', ?)").run(q.id, q.id === 0 ? 0 : gdb.prepare("SELECT bank_id FROM bq_questions WHERE id = ?").get(q.id).bank_id, s.stu.id, s.stu.username, new Date().toISOString()));
+  s.plan(n.day, hm(Math.max(0, n.min - 15)), hm(Math.min(1439, n.min + 30)), [s.m.bankId, s.f.bankId]);
+  expect((await s.get()).state).toBe("exhausted");
+  gdb.prepare("DELETE FROM bq_attempts WHERE student_id = ?").run(s.stu.id);
+  // 时段已过（没来做）
+  if (n.min > 40) {
+    s.plan(n.day, hm(n.min - 40), hm(n.min - 20), [s.m.bankId]);
+    const d = await s.get();
+    expect(d.state).toBe("missed");
+  }
+  // 还没到时间（离开始超过 20 分钟）：显示开始时间和预计题数，还没生成
+  if (n.min < 1300) {
+    s.plan(n.day, hm(n.min + 60), hm(n.min + 120 > 1439 ? 1439 : n.min + 120), [s.m.bankId]);
+    const d = await s.get();
+    expect([d.state, d.start, d.approx, d.count > 0]).toEqual(["waiting", hm(n.min + 60), true, true]);
+    expect(gdb.prepare("SELECT COUNT(*) AS n FROM pr_sessions WHERE student_id = ?").get(s.stu.id).n).toBe(0);
+  }
+  await s.admin.dispose();
+});
+
+test("每日练习：选题——AI 在候选里按预算挑选；做过的题和测试里出现过的题不再出；薄弱知识点优先；AI 失败或乱选时程序兜底", async ({ playwright, baseURL, request }) => {
+  const s = await practiceSetup(playwright, baseURL, request, { mcq: 6, frq: 0, est: 5 });
+  // 一道做过的、一道在这个学生的测试里出现过的
+  const [q1, q2, q3, q4, q5, q6] = s.m.questions;
+  gdb.prepare("INSERT INTO bq_attempts (question_id, bank_id, student_id, student_name, source, answered_at) VALUES (?, ?, ?, ?, 'practice', ?)").run(q1.id, s.m.bankId, s.stu.id, s.stu.username, new Date().toISOString());
+  const asm = Number(gdb.prepare("INSERT INTO assessments (student_id, created_by, subject, unit, unit_start_date, unit_start_at, scheduled_wall, scheduled_at, timezone, status, created_at, updated_at) VALUES (?, ?, 'AP', 'Review', '2031-01-01', '2031-01-01T00:00:00Z', '2031-01-02T10:00', '2031-01-02T18:00:00Z', 'America/Vancouver', 'scheduled', ?, ?)").run(s.stu.id, s.sup.id, new Date().toISOString(), new Date().toISOString()).lastInsertRowid);
+  gdb.prepare("INSERT INTO assessment_files (assessment_id, file_id, role, position) VALUES (?, ?, 'question', 1)").run(asm, q2.fileId);
+  // 昨天的每日总结把 2.1 Gamma 列为重点（q3、q6 是 Gamma）
+  gdb.prepare("INSERT INTO pr_summaries (student_id, kind, period, content, created_at) VALUES (?, 'daily', ?, ?, ?)").run(s.stu.id, dly.addDays(nowLocal().day, -1), JSON.stringify({ focusTags: ["2.1 Gamma"] }), new Date().toISOString());
+  const w = s.planNow([s.m.bankId], 10);                     // 10 分钟 ÷ 每题 5 分钟 = 2 道
+  const d = await s.ready();
+  const ids = d.session.items.map((it) => qIdOf(s, it));
+  expect(d.session.items.length).toBe(Math.floor(w.minutes / 5));   // 每题 5 分钟，不超过时段
+  expect(d.session.items.length).toBeGreaterThanOrEqual(1);
+  expect(ids).not.toContain(q1.id); expect(ids).not.toContain(q2.id);   // 做过的 / 测试里出现过的不再出
+  expect(ids.some((id) => [q3.id, q6.id].includes(id))).toBe(true);    // 薄弱（重点）知识点优先
+  expect(d.session.pickedBy).toBe("ai");
+  expect(d.session.reason).toContain("Mock pick");
+  expect(d.session.budgetMinutes).toBe(w.minutes);
+  // AI 失败 / AI 乱选（编号不在候选里）→ 程序兜底，仍然按预算选好
+  for (const marker of ["PICKFAIL", "PICKBAD"]) {
+    gdb.prepare("DELETE FROM pr_sessions WHERE student_id = ?").run(s.stu.id);
+    s.m.questions.forEach((q) => gdb.prepare("UPDATE bq_questions SET tags = ? WHERE id = ?").run(JSON.stringify(["1.1 " + marker]), q.id));
+    const d2 = await s.ready();
+    expect([marker, d2.session.pickedBy, d2.session.items.length]).toEqual([marker, "program", Math.floor(w.minutes / 5)]);
+  }
+  await s.admin.dispose();
+});
+
+test("每日练习：整个流程——学生作答（选择题 + FRQ）、提交、逐题评分写入作答记录、AI 每日总结（重点知识点影响下次选题）、家长看到全部", async ({ playwright, baseURL, request }) => {
+  const s = await practiceSetup(playwright, baseURL, request, { mcq: 2, frq: 1, est: 5 });
+  s.planNow([s.m.bankId, s.f.bankId], 40);
+  const d = await s.ready();
+  const items = d.session.items;
+  expect(items.length).toBe(3);
+  expect(items.map((i) => i.type)).toEqual(["mcq", "mcq", "frq"]);       // 选择题在前
+  expect(items[0].tags).toBeUndefined();                                    // 做完之前不显示知识点
+  expect(items[0].files[0]).toMatch(/^\/api\/student\/practice\/files\/\d+$/);
+  // 开始作答：保存答案和用时；选择题答案标准化为字母
+  expect((await s.tctx.put(`/api/student/practice/items/${items[0].id}`, { headers: H, data: { answer: "a", seconds: 60 } })).status()).toBe(200);
+  expect((await s.tctx.put(`/api/student/practice/items/${items[2].id}`, { headers: H, data: { answer: "The enzyme is denatured. GSCORE=6", seconds: 300 } })).status()).toBe(200);
+  expect((await s.tctx.put(`/api/student/practice/items/${items[1].id}`, { headers: H, data: { answer: 5 } })).status()).toBe(422);
+  expect((await s.tctx.put(`/api/student/practice/items/${items[1].id}`, { headers: H, data: { answer: "x".repeat(20001) } })).status()).toBe(200);   // 选择题只取字母，不存长文
+  const mid = await s.get();
+  expect(mid.session.items[0].answer).toBe("A");
+  expect(gdb.prepare("SELECT started_at FROM pr_sessions WHERE student_id = ?").get(s.stu.id).started_at).toBeTruthy();
+  // 别人的题不能动
+  const other = await makeUser("student", "prother2", "AP Biology");
+  const octx = await loginCtx(playwright, baseURL, other.username);
+  expect((await octx.put(`/api/student/practice/items/${items[0].id}`, { headers: H, data: { answer: "B" } })).status()).toBe(404);
+  // 提交
+  const sub = await s.tctx.post("/api/student/practice/submit", { headers: H, data: {} });
+  expect(sub.status()).toBe(200);
+  expect((await s.tctx.put(`/api/student/practice/items/${items[0].id}`, { headers: H, data: { answer: "B" } })).status()).toBe(409);   // 提交后不能再改
+  let fin;
+  for (let i = 0; i < 80; i++) { fin = await s.get(); if (fin.session.grading === 0 && fin.summary) break; await new Promise((r) => setTimeout(r, 250)); }
+  expect(fin.state).toBe("submitted");
+  expect(fin.session.grading).toBe(0);
+  const r = fin.session.items.map((x) => x.result);
+  expect(r.every(Boolean)).toBe(true);
+  expect(fin.session.items[0].tags.length).toBe(1);                          // 提交后才显示知识点
+  expect([r[0].maxScore, r[1].noAnswer, r[2].score]).toEqual([1, true, 6]);   // 选择题 1 个小问；第二题没作答 = 0 分不调 AI；FRQ 6 分
+  expect(fin.summary.summary).toBe("Mock daily summary.");
+  expect(fin.summary.focusTags.length).toBeGreaterThan(0);
+  // 学生看不到评分标准和答案：结果里没有 official/criteria/answer key
+  expect(JSON.stringify(fin)).not.toMatch(/answerKey|rubric/i);
+  // 作答记录（题库使用日志）
+  const att = gdb.prepare("SELECT * FROM bq_attempts WHERE student_id = ? AND source = 'practice' ORDER BY id").all(s.stu.id);
+  expect(att.length).toBe(3);
+  expect(att.find((a) => a.question_id === qIdOf(s, items[2])).seconds).toBe(300);
+  // 提交后今天的题不会再出新的；做过的题明天不会再出
+  expect(prac.doneIds(s.stu.id).size).toBeGreaterThanOrEqual(3);
+  // 家长看到记录
+  const ov = await (await s.sctx.get(`/api/supervisor/practice/students/${s.stu.id}`)).json();
+  expect(ov.sessions[0]).toMatchObject({ status: "submitted", questions: 3, answered: 2, pending: 0, errors: 0 });
+  const det = await (await s.sctx.get(`/api/supervisor/practice/students/${s.stu.id}/sessions/${ov.sessions[0].id}`)).json();
+  expect(det.items.map((x) => x.type)).toEqual(["mcq", "mcq", "frq"]);
+  expect(det.items[2].result.score).toBe(6);
+  expect(det.summary.summary).toBe("Mock daily summary.");
+  // 学生看不到家长的接口
+  expect((await s.tctx.get(`/api/supervisor/practice/students/${s.stu.id}/sessions/${ov.sessions[0].id}`)).status()).toBe(403);
+  await s.admin.dispose();
+});
+
+test("每日练习：题目 PDF 只能在自己的练习里看（评分标准、别人的、练习前都不行）；评分失败可以重试", async ({ playwright, baseURL, request }) => {
+  const s = await practiceSetup(playwright, baseURL, request, { mcq: 0, frq: 1, est: 5 });
+  const q = s.f.questions[0];
+  const url = `/api/student/practice/files/${q.fileId}`;
+  expect((await s.tctx.get(url)).status()).toBe(404);                       // 还没有练习
+  s.planNow([s.f.bankId], 20);
+  const d = await s.ready();
+  expect((await s.tctx.get(url)).status()).toBe(200);
+  expect((await s.tctx.get(`/api/student/practice/files/${q.rubricId}`)).status()).toBe(404);   // 评分标准永远不给
+  const other = await makeUser("student", "prother3", "AP Biology");
+  expect((await (await loginCtx(playwright, baseURL, other.username)).get(url)).status()).toBe(404);
+  // 提交后评分失败（AI 500）→ 记录错误；家长重试，成功
+  const it = d.session.items[0];
+  await s.tctx.put(`/api/student/practice/items/${it.id}`, { headers: H, data: { answer: "HTTP500 first try" } });
+  await s.tctx.post("/api/student/practice/submit", { headers: H, data: {} });
+  let det;
+  for (let i = 0; i < 60; i++) { det = await (await s.sctx.get(`/api/supervisor/practice/students/${s.stu.id}/sessions/${d.session.id}`)).json(); if (det.items[0].status === "error") break; await new Promise((r) => setTimeout(r, 250)); }
+  expect(det.items[0].status).toBe("error");
+  gdb.prepare("UPDATE pr_items SET answer_text = 'fixed GSCORE=4' WHERE id = ?").run(it.id);
+  expect((await s.sctx.post(`/api/supervisor/practice/students/${s.stu.id}/items/${it.id}/retry`, { headers: H })).status()).toBe(200);
+  for (let i = 0; i < 60; i++) { det = await (await s.sctx.get(`/api/supervisor/practice/students/${s.stu.id}/sessions/${d.session.id}`)).json(); if (det.items[0].status === "ok") break; await new Promise((r) => setTimeout(r, 250)); }
+  expect([det.items[0].status, det.items[0].result.score]).toEqual(["ok", 4]);
+  await s.admin.dispose();
+});
+
+test("每日练习：前一天没提交的练习到了第二天自动提交；周日之后的每周总结（English）家长可以看", async ({ playwright, baseURL, request }) => {
+  const s = await practiceSetup(playwright, baseURL, request, { mcq: 2, frq: 0, est: 5 });
+  const n = nowLocal();
+  const y = dly.addDays(n.day, -1);
+  // 昨天生成了练习，学生答了一道没提交
+  const sid = Number(gdb.prepare("INSERT INTO pr_sessions (student_id, day, status, start_hm, end_hm, budget_minutes, created_at, started_at) VALUES (?, ?, 'open', '19:00', '20:00', 60, ?, ?)").run(s.stu.id, y, new Date().toISOString(), new Date().toISOString()).lastInsertRowid);
+  gdb.prepare("INSERT INTO pr_items (session_id, question_id, position, answer_text, seconds) VALUES (?, ?, 1, 'A', 100)").run(sid, s.m.questions[0].id);
+  gdb.prepare("INSERT INTO pr_items (session_id, question_id, position) VALUES (?, ?, 2)").run(sid, s.m.questions[1].id);
+  gdb.prepare("INSERT INTO pr_days (student_id, day, start_hm, end_hm) VALUES (?, ?, '19:00', '20:00')").run(s.stu.id, y);
+  await prac.tick();
+  expect(gdb.prepare("SELECT status FROM pr_sessions WHERE id = ?").get(sid).status).toBe("submitted");
+  for (let i = 0; i < 60; i++) { if (gdb.prepare("SELECT COUNT(*) AS n FROM pr_items WHERE session_id = ? AND grade_status IN ('ok','error')").get(sid).n === 2) break; await new Promise((r) => setTimeout(r, 250)); }
+  // 这里的评分是在测试进程里跑的（没有 AI 密钥），第一题（有答案要调 AI）会失败；没作答的第二题不调 AI，直接 0 分
+  expect(gdb.prepare("SELECT grade_status FROM pr_items WHERE session_id = ? ORDER BY position").all(sid).map((x) => x.grade_status)).toEqual(["error", "ok"]);
+  const first = gdb.prepare("SELECT id FROM pr_items WHERE session_id = ? AND position = 1").get(sid).id;
+  expect((await s.sctx.post(`/api/supervisor/practice/students/${s.stu.id}/items/${first}/retry`, { headers: H })).status()).toBe(200);   // 家长重试（服务进程里评分）
+  for (let i = 0; i < 60; i++) { if (gdb.prepare("SELECT grade_status FROM pr_items WHERE id = ?").get(first).grade_status === "ok") break; await new Promise((r) => setTimeout(r, 250)); }
+  expect(gdb.prepare("SELECT grade_status FROM pr_items WHERE id = ?").get(first).grade_status).toBe("ok");
+  // 每周总结：家长手动生成（周日 18:00 以后系统也会自动生成）
+  const ws = wkStart(y);
+  const base = `/api/supervisor/practice/students/${s.stu.id}`;
+  const empty = await s.sctx.post(`${base}/weeks/${wkStart(dly.addDays(y, -21))}/summary`, { headers: H });
+  expect(empty.status()).toBe(422);                                       // 那周没有练习
+  const r = await s.sctx.post(`${base}/weeks/${ws}/summary`, { headers: H });
+  expect(r.status(), await r.text()).toBe(200);
+  const d = await r.json();
+  expect(d.weekly[0].week).toBe(ws);
+  expect(d.weekly[0].content.summary).toBe("Mock weekly summary.");
+  expect(d.weekly[0].content.stats.completed).toBe(1);
+  expect((await s.sctx.post(`${base}/weeks/${dly.addDays(ws, 1)}/summary`, { headers: H })).status()).toBe(422);   // 不是周一
+  await s.admin.dispose();
+});

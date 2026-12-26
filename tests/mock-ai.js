@@ -80,6 +80,26 @@ function bankOrganizeJson(allText) {
   for (const f of lines) if (!used.has(f.i)) ignored.push(f.i);
   return JSON.stringify({ questions, answer_keys: keys, ignored });
 }
+// 每日练习：1) 选题（<shortlist>）：按预算依次放入候选（含 PICKFAIL 时返回 500；含 PICKBAD 时返回不在候选里的编号）
+//           2) 每日总结（<session day=）3) 每周总结（<week start=）
+function practiceJson(allText) {
+  if (allText.includes("<shortlist>")) {
+    const budget = Number((/<budget_minutes>(\d+)<\/budget_minutes>/.exec(allText) || [, "30"])[1]);
+    const rows = (/<shortlist>\n([\s\S]*?)\n<\/shortlist>/.exec(allText) || [, ""])[1].split("\n").map((l) => l.split(" | "));
+    if (allText.includes("PICKBAD")) return JSON.stringify({ ids: [999999], reason: "bad" });
+    const ids = []; let used = 0;
+    for (const r of rows) { const m = Number(r[2]); if (used + m <= budget) { ids.push(Number(r[0])); used += m; } }
+    return JSON.stringify({ ids, reason: `Mock pick: ${ids.length} questions, ${used} of ${budget} minutes.` });
+  }
+  if (allText.includes("<week start=")) {
+    const tags = [...allText.matchAll(/^([^\n(]+) \(\d+\.\d\)$/gm)].map((m) => m[1]);
+    return JSON.stringify({ summary: "Mock weekly summary.", progress: "Mock progress.", highlights: ["Mock highlight"], weaknesses: tags.slice(0, 1).map((t) => ({ tag: t, reason: "Mock weekly reason" })), plan_next_week: "Mock plan for next week." });
+  }
+  const tags = [...allText.matchAll(/tags: ([^|\n]+) \|/g)].flatMap((m) => m[1].split("; ")).filter((t) => t && t !== "-");
+  return JSON.stringify({ summary: "Mock daily summary.", strengths: ["Mock strength"], weaknesses: tags.slice(0, 1).map((t) => ({ tag: t.trim(), reason: "Mock daily reason" })), focus_tags: tags.slice(0, 2).map((t) => t.trim()), next_steps: "Mock next steps." });
+}
+const isPractice = (t) => t.includes("<shortlist>") || t.includes("<session day=") || t.includes("<week start=");
+
 // 3) 家长端“AI 评分试验”（<knowledge_point_list_of_this_question>）：回答里的 GSCORE=7 指定得分（默认 6）；GINVENT 额外编造一个知识点；选择题（<result>）返回 0 分由程序计算
 function bankGradeJson(allText) {
   const tags = (/<knowledge_point_list_of_this_question>\n([\s\S]*?)\n<\/knowledge_point_list_of_this_question>/.exec(allText) || [, ""])[1].split("\n").filter((x) => x && x !== "(none)");
@@ -210,6 +230,8 @@ function chatReply(req, res, body, cfg) {
   if (marker("MALFORMED")) return reply(res, 200, done({ content: "我觉得大概是 4 分" }), delay);
   if (marker("BADSCORE")) return reply(res, 200, done({ content: JSON.stringify({ score: 9, feedback: "太高了" }) }), delay);
   if (allText.includes("WRITING_ROUND")) return reply(res, 200, done({ content: writingJson(allText) }), delay);
+  if (allText.includes("PICKFAIL") && allText.includes("<shortlist>")) return reply(res, 500, { error: { message: "boom" } });
+  if (isPractice(allText)) return reply(res, 200, done({ content: practiceJson(allText) }), delay);
   if (allText.includes("<daily_question_data>")) return reply(res, 200, done({ content: analysisJson(allText) }), delay);
   if (allText.includes("<zip_files>")) return reply(res, 200, done({ content: bankOrganizeJson(allText) }), delay);
   if (allText.includes("<knowledge_point_list_of_this_question>")) return reply(res, 200, done({ content: bankGradeJson(allText) }), delay);
@@ -261,6 +283,8 @@ http.createServer((req, res) => {
     if (marker("MALFORMED")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: "我觉得大概是 4 分" }] }), delay);
     if (marker("BADSCORE")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: JSON.stringify({ score: 9, feedback: "太高了" }) }] }), delay);
     if (allText.includes("WRITING_ROUND")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: writingJson(allText) }] }), delay);
+    if (allText.includes("PICKFAIL") && allText.includes("<shortlist>")) return reply(res, 500, { error: { message: "boom" } });
+    if (isPractice(allText)) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: practiceJson(allText) }] }), delay);
     if (allText.includes("<daily_question_data>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: analysisJson(allText) }] }), delay);
     if (allText.includes("<zip_files>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankOrganizeJson(allText) }] }), delay);
     if (allText.includes("<knowledge_point_list_of_this_question>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankGradeJson(allText) }] }), delay);

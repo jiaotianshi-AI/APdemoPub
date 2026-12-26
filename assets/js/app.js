@@ -171,40 +171,41 @@
   /* ---------- 每日一题（和“每周一测”同样的版式：标签 / 大字 / 状态标记 / 按钮） ---------- */
   function renderDaily() {
     safeRender("daily-body", function (host, d) {
-      var a = d.current;
-      // 标签 + 大字：累计完成情况（对应每周一测的“最迟完成时间”）
+      // 标签 + 大字：下一次练习的开始时间和题目数量
       var dRow = el("div", "kv-row");
       host.appendChild(dRow);
-      dRow.appendChild(el("div", "kv-label", colon(t("daily.label"))));
-      var tot = d.total || { count: 0, average: null };
-      var value = el("div", "assessment-time", tot.count > 0
-        ? t("daily.total", { n: tot.count }) + (tot.average !== null ? t("daily.totalAvg", { avg: tot.average.toFixed(1) }) : "")
-        : t("daily.totalNone"));
+      dRow.appendChild(el("div", "kv-label", colon(t("practice.next"))));
+      var nx = d.state === "waiting" || d.state === "preparing" || d.state === "ready" ? { day: d.day, start: d.start, end: d.end, count: d.count, approx: d.approx } : d.next;
+      var value = el("div", "assessment-time", nx ? practiceWhen(nx, d.day) : t("practice.none"));
       value.id = "daily-stat";
       dRow.appendChild(value);
-      // 状态标记：今天的题（对应每周一测的倒计时）
       var line, cls = "is-ended", btn = null;
-      if (a && a.status === "open") { line = t("daily.todo"); cls = "is-upcoming"; btn = t("daily.go"); }
-      else if (a && a.status === "submitted") { line = t("daily.waiting"); cls = "is-upcoming"; btn = t("daily.view"); }
-      else if (a && a.status === "graded") { line = t("daily.score", { score: a.score }); cls = "is-ready"; btn = t("daily.view"); }
-      else line = t("daily.state." + d.state, { time: d.time || "", date: d.startDate || "" });
+      if (d.state === "ready") { line = t("practice.ready"); cls = "is-upcoming"; btn = t("practice.go"); }
+      else if (d.state === "preparing") { line = t("practice.preparing"); cls = "is-upcoming"; btn = t("practice.view"); }
+      else if (d.state === "submitted") { line = t("practice.submitted"); cls = "is-ready"; btn = t("practice.view"); }
+      else if (d.state === "waiting") { line = t("practice.waiting", { start: d.start }); cls = "is-upcoming"; btn = t("practice.view"); }
+      else line = t("practice.state." + d.state);
       var badge = el("div", "status-badge " + cls, line);
       badge.id = "daily-line";
       host.appendChild(badge);
-      // 按钮：马上做题/查看 + 过往题目（对应“马上测试”+“所有测试”）
       var acts = el("div", "assessment-actions");
       if (btn) {
         var go = el("a", "card-btn primary", btn);
-        go.href = "/apdemo/daily?lang=" + i18n.getLang();
+        go.href = "/apdemo/practice?lang=" + i18n.getLang();
         go.id = "daily-go";
         acts.appendChild(go);
       }
-      var past = el("a", "card-btn", t("daily.past"));
-      past.href = "/apdemo/daily?lang=" + i18n.getLang() + "#past";
+      var past = el("a", "card-btn", t("practice.legacy"));   // 旧的“每日一题”仍然保留
+      past.href = "/apdemo/daily?lang=" + i18n.getLang();
       past.id = "daily-past";
       acts.appendChild(past);
       host.appendChild(acts);
     });
+  }
+  function practiceWhen(n, today) {
+    var day = n.day === today ? t("practice.today") : n.day.slice(5).replace("-", "/");
+    var cnt = n.count ? t(n.approx ? "practice.approx" : "practice.count", { n: n.count }) : "";
+    return day + " " + n.start + (cnt ? " · " + cnt : "");
   }
 
   /* ---------- 关联网站（页面底部，只显示网站名与链接） ---------- */
@@ -663,7 +664,7 @@
       return { progress: r[0], assessment: r[1] };
     });
     api.getCurrentUser().then(function (u) { state.user = u; renderUser(); });
-    load("daily", api.getDaily());
+    load("daily", api.getPractice());
     load("sites", api.getSites());
     load("videos", api.getVideos());
     load("qa", api.getQaDemo());
