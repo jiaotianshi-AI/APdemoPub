@@ -35,7 +35,7 @@ function itemView(it, v, sessionDone) {
 
 function payload(stu) {
   const st = practice.stateFor(stu);
-  const out = { state: st.state, day: st.day, start: st.start || null, end: st.end || null, count: st.count === undefined ? null : st.count, approx: !!st.approx, next: st.next || null, timezone: stu.timezone, tzLabel: tzs.label(stu.timezone), serverNow: new Date().toISOString(), session: null, summary: null, history: [] };
+  const out = { state: st.state, day: st.day, start: st.start || null, end: st.end || null, count: st.count === undefined ? null : st.count, approx: !!st.approx, next: st.next || null, timezone: stu.timezone, tzLabel: tzs.label(stu.timezone), serverNow: new Date().toISOString(), session: null, summary: null, history: [], upcoming: [] };
   const sess = st.session;
   if (sess && ['ready', 'submitted'].includes(st.state)) {
     const done = sess.status === 'submitted';
@@ -49,8 +49,9 @@ function payload(stu) {
   out.history = db.prepare("SELECT * FROM pr_sessions WHERE student_id = ? AND status = 'submitted' ORDER BY day DESC LIMIT 14").all(stu.id).map((s) => {
     const rows = practice.itemRows(s.id); let got = 0, max = 0;
     for (const r of rows) { const x = parseJson(r.result, null); if (x && x.maxScore) { got += x.score; max += x.maxScore; } }
-    return { day: s.day, questions: rows.length, score: max ? Math.round((got / max) * 100) : null };
+    return { id: s.id, day: s.day, questions: rows.length, score: max ? Math.round((got / max) * 100) : null };
   });
+  out.upcoming = db.prepare('SELECT day, start_hm, end_hm FROM pr_days WHERE student_id = ? AND day >= ? ORDER BY day LIMIT 14').all(stu.id, st.day).filter((d) => !db.prepare('SELECT 1 FROM pr_sessions WHERE student_id = ? AND day = ?').get(stu.id, d.day)).map((d) => ({ day: d.day, start: d.start_hm, end: d.end_hm }));
   return out;
 }
 
@@ -91,6 +92,19 @@ async function saveAnswer(req, res, ctx, idText) {
   sendJson(res, 200, { ok: true, savedAt: new Date().toISOString() });
 }
 
+async function startEarly(res, ctx) {
+  const stu = me(ctx);
+  await practice.startEarly(stu);
+  sendJson(res, 200, payload(stu));
+}
+
+function sessionDetailForStudent(res, ctx, idText) {
+  const s = db.prepare("SELECT * FROM pr_sessions WHERE id = ? AND student_id = ? AND status = 'submitted'").get(Number(idText), ctx.account.id);
+  if (!s) throw httpError(404, 'NOT_FOUND', '没有找到这次练习。');
+  const sum = db.prepare("SELECT content FROM pr_summaries WHERE student_id = ? AND kind = 'daily' AND period = ?").get(s.student_id, s.day);
+  sendJson(res, 200, { day: s.day, items: practice.itemRows(s.id).map((r) => itemView(r, bank.questionView(db.prepare('SELECT * FROM bq_questions WHERE id = ?').get(r.question_id)), true)), summary: sum ? parseJson(sum.content, null) : null });
+}
+
 function start(res, ctx) {
   const stu = me(ctx);
   const st = practice.stateFor(stu);
@@ -129,6 +143,8 @@ async function student(req, res, pathname, ctx) {
   let m;
   if (pathname === '/api/student/practice' && req.method === 'GET') return sendJson(res, 200, payload(me(ctx)));
   if (pathname === '/api/student/practice/start' && req.method === 'POST') return start(res, ctx);
+  if (pathname === '/api/student/practice/start-early' && req.method === 'POST') return startEarly(res, ctx);
+  if ((m = /^\/api\/student\/practice\/sessions\/([^/]+)$/.exec(pathname)) && req.method === 'GET') return sessionDetailForStudent(res, ctx, m[1]);
   if (pathname === '/api/student/practice/submit' && req.method === 'POST') return submit(res, ctx);
   if ((m = /^\/api\/student\/practice\/items\/([^/]+)$/.exec(pathname)) && req.method === 'PUT') return saveAnswer(req, res, ctx, m[1]);
   if ((m = /^\/api\/student\/practice\/files\/([^/]+)$/.exec(pathname)) && ['GET', 'HEAD'].includes(req.method)) return downloadFile(req, res, ctx, m[1]);

@@ -17,3 +17,6 @@
 .practice .summary h3 { margin: 0 0 4px; font-size: 1rem; color: var(--c-primary-dark); }
 .practice .summary ul { margin: 4px 0; padding-left: 1.2em; }
 .practice .why { margin: 6px 0 0; color: var(--c-muted); font-size: 0.9375rem; }
+.practice .hist-head { margin-top: 6px; font-weight: 700; color: var(--c-primary-dark); }
+.practice .hist-up { padding: 6px 14px; background: var(--c-card); border: 1px dashed var(--c-border); border-radius: 12px; }
+.practice .hist-body { padding: 0 14px 12px; }

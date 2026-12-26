@@ -41,8 +41,8 @@ test("学生首页：“每日练习”卡片随状态变化（没有安排 / �
   await expect(page.locator("#daily-line")).toHaveText("今天没有练习安排");
   await expect(page.locator("#daily-stat")).toHaveText("还没有安排");
   await expect(page.locator("#daily-go")).toHaveCount(0);
-  await expect(page.locator("#daily-past")).toHaveText("每日一题（旧）");
-  await expect(page.locator("#daily-past")).toHaveAttribute("href", /\/apdemo\/daily/);
+  await expect(page.locator("#daily-past")).toHaveText("所有练习");
+  await expect(page.locator("#daily-past")).toHaveAttribute("href", /\/apdemo\/practice\?lang=zh#past/);
   // 家长给今天排了练习（现在在时段里），题库里有题
   const bk = seedBank(["p1.pdf", "p2.pdf", "p3.pdf"], { type: "mcq" });
   db.prepare("UPDATE bq_questions SET est_minutes = 5 WHERE bank_id = ?").run(bk.bankId);
@@ -54,7 +54,7 @@ test("学生首页：“每日练习”卡片随状态变化（没有安排 / �
   await s.put(`/api/supervisor/daily/students/${stu.id}/settings`, { headers: H, data: { time: "00:00", days: 127, paused: false, units: [] } });
   await page.goto("/apdemo?lang=zh");
   await expect(page.locator("#daily-line")).toHaveText(/现在可以开始练习了|正在为你选题/);
-  await expect(page.locator("#daily-go")).toHaveText(/开始练习|查看/);
+  await expect(page.locator("#daily-go")).toHaveText(/立即开始|查看/);
   // 安排一场测试，截图里能看到进度条和“每周一测”的内容
   const mk = await s.post("/api/supervisor/assessments", { headers: H, data: { studentIds: [stu.id], scheduledWall: "2031-03-15T15:00", subject: "AP Biology", unit: "Review", unitStartDate: "2026-11-01", questionFileIds: [(await uploadPdf(s, "t.pdf", "T")).id] } });
   expect(mk.status()).toBe(201);
@@ -80,7 +80,7 @@ test("学生首页：“每日练习”卡片随状态变化（没有安排 / �
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/apdemo?lang=en");
   await expect(page.locator("#daily-line")).toHaveText(/You can start practising now|Picking your questions/);
-  await expect(page.locator("#daily-go")).toHaveText(/Start practice|View/);
+  await expect(page.locator("#daily-go")).toHaveText(/Start now|View/);
   const t = await loginCtx(playwright, baseURL, stu.username);
   await t.get("/api/student/daily");   // 旧的每日一题：第一次打开时推出今天的题
   const id = db.prepare("SELECT id FROM dq_assignments WHERE student_id = ?").get(stu.id).id;
@@ -96,7 +96,7 @@ test("学生首页：“每日练习”卡片随状态变化（没有安排 / �
   await expect(page.locator(".hist details").first().locator(".mine-ans")).toContainText("ans");
   await shot(page, "past-zh");
   await page.goto("/apdemo?lang=en");
-  await expect(page.locator("#daily-past")).toHaveText("Daily Question (old)");
+  await expect(page.locator("#daily-past")).toHaveText("All practice");
   await t.dispose(); await s.dispose();
 });
 

@@ -108,12 +108,12 @@ async function selectQuestions(stu, bankIds, budget, day) {
 /* ---------- 一次练习的生成 ---------- */
 const generating = new Set();
 // 在“开始前 20 分钟 ~ 结束”之间，为学生生成当天的练习（已有就不动）。返回 session 行或 null
-async function generate(stu, nowDate) {
+async function generate(stu, nowDate, opts) {
   const lp = daily.localParts(stu.timezone, nowDate || new Date());
   const plan = planDay(stu.id, lp.day);
   if (!plan) return null;
   const cur = hmMin(lp.hm);
-  if (cur < hmMin(plan.start_hm) - LEAD_MIN || cur > hmMin(plan.end_hm)) return null;
+  if ((cur < hmMin(plan.start_hm) - LEAD_MIN && !(opts && opts.early)) || cur > hmMin(plan.end_hm)) return null;
   const existing = db.prepare('SELECT * FROM pr_sessions WHERE student_id = ? AND day = ?').get(stu.id, lp.day);
   if (existing) return existing;
   const key = stu.id + ':' + lp.day;
@@ -158,7 +158,7 @@ function stateFor(stu, nowDate) {
     const n = db.prepare('SELECT COUNT(*) AS n FROM pr_items WHERE session_id = ?').get(sess.id).n;
     const base = { day: lp.day, start: sess.start_hm, end: sess.end_hm, count: n, session: sess };
     if (sess.status === 'submitted') return Object.assign(base, { state: 'submitted' });
-    if (cur < hmMin(sess.start_hm)) return Object.assign(base, { state: 'waiting' });
+    if (cur < hmMin(sess.start_hm) && !sess.started_at) return Object.assign(base, { state: 'waiting' });   // 学生提前开始过（started_at 有值）就可以做
     if (cur > hmMin(sess.end_hm) && !sess.started_at) return Object.assign(base, { state: 'missed' });
     return Object.assign(base, { state: 'ready' });
   }
@@ -396,4 +396,14 @@ async function tick(nowDate) {
   }
 }
 
-module.exports = { LEAD_MIN, hmMin, dowOf, weekStartOf, planDay, bankIdsOf, doneIds, weakWeights, pool, estOf, programPick, scored, selectQuestions, generate, stateFor, nextPlan, submit, retryItem, resume, summarizeDay, summarizeWeek, weekStats, itemRows, lettersOf, tick, exhausted };
+// 提前开始：现在就生成（需要今天有安排、时段没过）并标记为已开始
+async function startEarly(stu) {
+  const st = stateFor(stu);
+  if (st.state === 'ready' || st.state === 'submitted') return st;
+  if (!['waiting', 'preparing'].includes(st.state)) return st;
+  const sess = st.session || await generate(stu, new Date(), { early: true });
+  if (sess) db.prepare('UPDATE pr_sessions SET started_at = COALESCE(started_at, ?) WHERE id = ?').run(now(), sess.id);
+  return stateFor(stu);
+}
+
+module.exports = { startEarly, LEAD_MIN, hmMin, dowOf, weekStartOf, planDay, bankIdsOf, doneIds, weakWeights, pool, estOf, programPick, scored, selectQuestions, generate, stateFor, nextPlan, submit, retryItem, resume, summarizeDay, summarizeWeek, weekStats, itemRows, lettersOf, tick, exhausted };

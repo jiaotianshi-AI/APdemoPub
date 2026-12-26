@@ -179,11 +179,11 @@
       var value = el("div", "assessment-time", nx ? practiceWhen(nx, d.day) : t("practice.none"));
       value.id = "daily-stat";
       dRow.appendChild(value);
-      var line, cls = "is-ended", btn = null;
+      var line, cls = "is-ended", btn = null, early = false;
       if (d.state === "ready") { line = t("practice.ready"); cls = "is-upcoming"; btn = t("practice.go"); }
       else if (d.state === "preparing") { line = t("practice.preparing"); cls = "is-upcoming"; btn = t("practice.view"); }
       else if (d.state === "submitted") { line = t("practice.submitted"); cls = "is-ready"; btn = t("practice.view"); }
-      else if (d.state === "waiting") { line = t("practice.waiting", { start: d.start }); cls = "is-upcoming"; btn = t("practice.view"); }
+      else if (d.state === "waiting") { line = t("practice.waiting", { start: d.start }); cls = "is-upcoming"; btn = t("practice.early"); early = true; }
       else line = t("practice.state." + d.state);
       var badge = el("div", "status-badge " + cls, line);
       badge.id = "daily-line";
@@ -191,12 +191,12 @@
       var acts = el("div", "assessment-actions");
       if (btn) {
         var go = el("a", "card-btn primary", btn);
-        go.href = "/apdemo/practice?lang=" + i18n.getLang();
+        go.href = "/apdemo/practice?lang=" + i18n.getLang() + (early ? "&early=1" : "");
         go.id = "daily-go";
         acts.appendChild(go);
       }
-      var past = el("a", "card-btn", t("practice.legacy"));   // 旧的“每日一题”仍然保留
-      past.href = "/apdemo/daily?lang=" + i18n.getLang();
+      var past = el("a", "card-btn", t("practice.all"));   // 所有练习：接下来的安排和过往练习的结果（旧的“每日一题”入口在那个页面底部）
+      past.href = "/apdemo/practice?lang=" + i18n.getLang() + "#past";
       past.id = "daily-past";
       acts.appendChild(past);
       host.appendChild(acts);

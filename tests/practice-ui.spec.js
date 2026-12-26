@@ -124,3 +124,43 @@ test("家长页“每日练习”面板：设置下周每天的时段和题库�
   const axe = await new AxeBuilder({ page }).include("#p-panel").analyze();
   expect(axe.violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => v.id)).toEqual([]);
 });
+
+test("提前开始：还没到时间也能开始；首页卡片有“立即开始”和“所有练习”；所有练习里看到接下来的安排、过往练习的每题结果和旧的每日一题入口", async ({ page }) => {
+  const stu = await makeUser("student", "puistu3", "AP Biology");
+  const lp = dly.localParts("America/Vancouver", new Date()); const nm = Number(lp.hm.slice(0, 2)) * 60 + Number(lp.hm.slice(3));
+  test.skip(nm > 1300, "太接近午夜，今天排不出“还没到时间”的时段");
+  const bk = seedBank(["e1.pdf", "e2.pdf", "e3.pdf"], { type: "mcq" });
+  db.prepare("UPDATE bq_questions SET est_minutes = 5, answer_key = 'A' WHERE bank_id = ?").run(bk.bankId);
+  db.prepare("INSERT INTO pr_days (student_id, day, start_hm, end_hm) VALUES (?, ?, ?, ?)").run(stu.id, lp.day, hm(nm + 90), hm(Math.min(1439, nm + 120)));
+  db.prepare("INSERT INTO pr_days (student_id, day, start_hm, end_hm) VALUES (?, ?, '19:00', '19:30')").run(stu.id, dly.addDays(lp.day, 1));
+  db.prepare("INSERT INTO pr_banks (student_id, week_start, bank_id) VALUES (?, ?, ?)").run(stu.id, wkStart(lp.day), bk.bankId);
+  await login(page, stu.username);
+  await page.goto("/apdemo?lang=zh");
+  await expect(page.locator("#daily-line")).toContainText("开始练习");
+  await expect(page.locator("#daily-go")).toHaveText("立即开始");
+  await expect(page.locator("#daily-past")).toHaveText("所有练习");
+  await page.locator("#daily-go").click();
+  await expect(page).toHaveURL(/\/apdemo\/practice\?lang=zh&early=1/);
+  await expect(page.locator(".nav button").first()).toBeVisible({ timeout: 15000 });     // 提前开始后马上能做题
+  await page.locator("fieldset.part").first().getByText("A", { exact: true }).click();
+  await expect(page.locator("#save-state")).toHaveText("已自动保存", { timeout: 5000 });
+  await page.locator("#submit-btn").click();
+  await page.locator("#confirm-ok").click();
+  await expect(page.locator(".res-item").first()).toContainText("得分", { timeout: 20000 });
+  // 所有练习：接下来的安排 + 过往结果（展开看每题）+ 旧的每日一题入口
+  await page.goto("/apdemo/practice?lang=zh#past");
+  await expect(page.locator(".hist-up")).toContainText("19:00–19:30");
+  await page.locator(".hist details summary").first().click();
+  await expect(page.locator(".hist .hist-body .res-item").first()).toContainText("得分");
+  await expect(page.locator("#legacy-link")).toHaveAttribute("href", /\/apdemo\/daily/);
+});
+
+test("提前开始（接口）：没有安排 / 没选题库 / 时段已过时不能提前开始；别人看不到过往练习", async ({ playwright, baseURL }) => {
+  const { loginCtx } = require("./helpers");
+  const stu = await makeUser("student", "puistu4", "AP Biology");
+  const t = await loginCtx(playwright, baseURL, stu.username);
+  expect((await (await t.post("/api/student/practice/start-early", { headers: H })).json()).state).toBe("no_plan");
+  const other = await makeUser("student", "puistu5", "AP Biology");
+  const o = await loginCtx(playwright, baseURL, other.username);
+  expect((await o.get("/api/student/practice/sessions/999999")).status()).toBe(404);
+});

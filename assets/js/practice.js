@@ -17,6 +17,7 @@
         no_plan: "今天没有安排练习，好好休息！", waiting: "练习 {start} 开始（到 {end} 结束）。", preparing: "正在为你挑选今天的题目……几秒钟后自动出现。",
         missed: "今天的练习时段已经过了。", no_bank: "家长还没有为这周选择练习题库，请让家长安排。", exhausted: "家长选的题库里，你的题都做完了！请让家长换一个题库。"
       },
+      early: "提前开始", earlyHint: "可以不等到开始时间，现在就开始。", upcoming: "接下来的安排", legacy: "每日一题（旧）", detailLoad: "加载中…",
       next: "下一次练习：{day} {start}–{end}", nextCount: "，约 {n} 题", count: "，{n} 题", approxCount: "，预计约 {n} 题",
       grading: "已提交，正在评分……评分好了会自动出现。", done: "今天的练习已提交，辛苦了！",
       score: "得分", noAnswer: "没有作答", weak: "需要加强", summaryTitle: "今天的总结（AI，英文）", strengths: "做得好的地方", weaknesses: "需要加强", nextSteps: "接下来",
@@ -37,6 +38,7 @@
         no_plan: "No practice today. Enjoy your break!", waiting: "Practice starts at {start} (until {end}).", preparing: "Picking today's questions for you… they will appear in a few seconds.",
         missed: "Today's practice window has passed.", no_bank: "Your parent has not chosen a question bank for this week yet.", exhausted: "You have finished every question in the chosen bank! Please ask your parent to pick another bank."
       },
+      early: "Start early", earlyHint: "You do not have to wait for the start time. You can start now.", upcoming: "Coming up", legacy: "Daily Question (old)", detailLoad: "Loading…",
       next: "Next practice: {day} {start}–{end}", nextCount: ", about {n} questions", count: ", {n} questions", approxCount: ", about {n} questions",
       grading: "Submitted. Grading… results will appear here automatically.", done: "Today's practice is submitted. Well done!",
       score: "Score", noAnswer: "No answer", weak: "Needs work", summaryTitle: "Today's summary (AI)", strengths: "Strengths", weaknesses: "Needs work", nextSteps: "Next steps",
@@ -130,7 +132,15 @@
       if (d.next) card.appendChild(el("p", "q-frame-note", fill(T().next, { day: fmtDay(d.next.day), start: d.next.start, end: d.next.end }) + (d.next.count ? fill(T().nextCount, { n: d.next.count }) : "")));
       return;
     }
-    if (d.state === "preparing" || d.state === "waiting" || d.state === "no_bank" || d.state === "exhausted") { card.appendChild(el("p", "state-text", line)); return; }
+    if (d.state === "preparing" || d.state === "waiting" || d.state === "no_bank" || d.state === "exhausted") {
+      card.appendChild(el("p", "state-text", line));
+      if (d.state === "waiting" || d.state === "preparing") {
+        card.appendChild(el("p", "q-frame-note", T().earlyHint));
+        var eb = el("button", "btn primary", T().early); eb.type = "button"; eb.id = "early-btn"; eb.disabled = state.busy;
+        eb.addEventListener("click", startEarly); var acts0 = el("div", "actions"); acts0.appendChild(eb); card.appendChild(acts0);
+      }
+      return;
+    }
     var s = d.session; if (!s) return;
     if (d.state === "submitted") { renderResults(card, d); return; }
     renderSession(card, d, s, keep);
@@ -223,6 +233,12 @@
     }, 1000);
   }
 
+  function startEarly() {
+    state.busy = true; renderToday();
+    request("POST", "/api/student/practice/start-early").then(function (d) { state.busy = false; state.data = d; state.sessionId = null; state.answers = {}; state.seconds = {}; if (d.session) d.session.items.forEach(function (it) { state.answers[it.id] = it.answer; state.seconds[it.id] = it.seconds; }); state.sessionId = d.session ? d.session.id : null; render(); schedulePoll(); },
+      function (e) { state.busy = false; state.msg = errText(e); render(); });
+  }
+
   /* ---------- 提交 ---------- */
   function askSubmit() {
     var s = state.data.session; var missing = s.items.filter(function (it) { return !answered(it); }).length;
@@ -264,9 +280,34 @@
   }
 
   function renderHistory() {
-    var ul = $("hist"); clear(ul); var h = state.data ? state.data.history : [];
-    $("hist-empty").hidden = !state.data || h.length > 0; $("hist-empty").textContent = T().histEmpty;
-    h.forEach(function (x) { ul.appendChild(el("li", "", fmtDay(x.day) + "　" + (x.score === null ? fill(T().histNoScore, { n: x.questions }) : fill(T().histLine, { n: x.questions, p: x.score })))); });
+    var ul = $("hist"); clear(ul); var d = state.data; var h = d ? d.history : [];
+    $("hist-empty").hidden = !d || h.length > 0 || (d.upcoming || []).length > 0; $("hist-empty").textContent = T().histEmpty;
+    if (d && d.upcoming && d.upcoming.length) {
+      var uh = el("li", "hist-head", T().upcoming); ul.appendChild(uh);
+      d.upcoming.forEach(function (x) { ul.appendChild(el("li", "hist-up", fmtDay(x.day) + "　" + x.start + "–" + x.end)); });
+    }
+    h.forEach(function (x) {
+      var li = el("li"); var det = el("details");
+      det.appendChild(el("summary", "", fmtDay(x.day) + "　" + (x.score === null ? fill(T().histNoScore, { n: x.questions }) : fill(T().histLine, { n: x.questions, p: x.score }))));
+      var body = el("div", "hist-body"); det.appendChild(body);
+      det.addEventListener("toggle", function () {
+        if (!det.open || body.firstChild) return;
+        body.appendChild(el("p", "muted", T().detailLoad));
+        request("GET", "/api/student/practice/sessions/" + x.id).then(function (r) {
+          clear(body);
+          r.items.forEach(function (it, i) {
+            var box = el("div", "res-item"); box.appendChild(el("h3", "", fill(T().q, { n: i + 1 }) + " · " + (it.type === "mcq" ? T().mcq : T().frq)));
+            var res = it.result;
+            if (res) { box.appendChild(el("p", "", res.noAnswer ? T().noAnswer : T().score + ": " + res.score + (res.maxScore ? " / " + res.maxScore : ""))); if (res.feedback) box.appendChild(el("p", "fb", res.feedback)); if (res.weakPoints && res.weakPoints.length) box.appendChild(chips(res.weakPoints.map(function (p) { return p.tag; }))); }
+            body.appendChild(box);
+          });
+          if (r.summary && r.summary.summary) { var sb = el("div", "summary"); sb.appendChild(el("h3", "", T().summaryTitle)); sb.appendChild(el("p", "", r.summary.summary)); body.appendChild(sb); }
+        }, function (e) { clear(body); body.appendChild(el("p", "msg error", errText(e))); });
+      });
+      li.appendChild(det); ul.appendChild(li);
+    });
+    if (!$("legacy-link")) { var p = el("p", "q-frame-note"); var a = el("a", "", T().legacy); a.id = "legacy-link"; a.href = "/apdemo/daily?lang=" + state.lang; p.appendChild(a); $("past").appendChild(p); }
+    else { $("legacy-link").textContent = T().legacy; $("legacy-link").href = "/apdemo/daily?lang=" + state.lang; }
   }
 
   function init() {
@@ -279,7 +320,11 @@
     document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") flush(); });
     window.addEventListener("pagehide", function () { flush(); });
     render();
-    load().then(function () { if (state.data && state.data.state === "ready") request("POST", "/api/student/practice/start").catch(function () {}); });
+    load().then(function () {
+      var early = false; try { early = new URLSearchParams(window.location.search).get("early") === "1"; } catch (e) { /* ignore */ }
+      if (state.data && early && (state.data.state === "waiting" || state.data.state === "preparing")) startEarly();
+      else if (state.data && state.data.state === "ready") request("POST", "/api/student/practice/start").catch(function () {});
+    });
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init); else init();
 })();
