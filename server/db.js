@@ -591,7 +591,9 @@ CREATE TABLE IF NOT EXISTS pr_summaries (
   UNIQUE (student_id, kind, period)
 );
 `);
+if (!db.prepare('PRAGMA table_info(pr_sessions)').all().some((c) => c.name === 'cur_pos')) db.exec('ALTER TABLE pr_sessions ADD COLUMN cur_pos INTEGER NOT NULL DEFAULT 0');   // 21 = 学生做到第几题（退出后回来从这里继续）
 if (startVersion < 20) db.exec('PRAGMA user_version = 20');
+if (startVersion < 21) db.exec('PRAGMA user_version = 21');
 
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 

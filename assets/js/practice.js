@@ -10,7 +10,7 @@
       q: "第 {n} 题", mcq: "选择题", frq: "FRQ", about: "约 {n} 分钟", parts: "第 {n} 小问", open: "在新标签页打开题目（PDF）",
       pdfLoading: "正在加载题目…", pdfFailed: "题目没能逐页显示，请用下面的链接在新标签页打开。", pdfPage: "题目第 {n} / {total} 页",
       ansLabel: "我的答案", ansPlaceholder: "在这里写下你的答案……", saved: "已自动保存", saving: "保存中…", saveFail: "保存失败，请检查网络。",
-      elapsed: "这道题已用 {m} 分钟", total: "今天共 {n} 题，建议用时约 {m} 分钟，时段 {start}–{end}",
+      elapsed: "这道题已用 {m} 分钟（今天累计 {t} 分钟）", exit: "保存并退出", exitHint: "可以随时退出，退出后不计时；回来会从这里继续。", resumed: "欢迎回来，已回到上次做到的地方。", total: "今天共 {n} 题，建议用时约 {m} 分钟，时段 {start}–{end}",
       submit: "提交今天的练习", submitting: "提交中…", confirmSubmit: "提交后就不能再修改了。确定提交吗？", confirmOk: "确定提交", cancel: "取消",
       unanswered: "还有 {n} 题没有作答。",
       states: {
@@ -31,7 +31,7 @@
       q: "Question {n}", mcq: "Multiple choice", frq: "FRQ", about: "about {n} min", parts: "Part {n}", open: "Open the question (PDF) in a new tab",
       pdfLoading: "Loading the question…", pdfFailed: "Could not show every page here; use the link below to open the PDF in a new tab.", pdfPage: "Question page {n} of {total}",
       ansLabel: "My answer", ansPlaceholder: "Write your answer here…", saved: "Saved automatically", saving: "Saving…", saveFail: "Could not save. Please check your connection.",
-      elapsed: "{m} min on this question", total: "{n} questions today, about {m} minutes, window {start}–{end}",
+      elapsed: "{m} min on this question ({t} min so far today)", exit: "Save and leave", exitHint: "You can leave at any time. The timer stops while you are away, and you will continue from here.", resumed: "Welcome back. You are where you left off.", total: "{n} questions today, about {m} minutes, window {start}–{end}",
       submit: "Submit today's practice", submitting: "Submitting…", confirmSubmit: "You cannot change your answers after submitting. Submit now?", confirmOk: "Yes, submit", cancel: "Cancel",
       unanswered: "{n} question(s) are still unanswered.",
       states: {
@@ -58,8 +58,9 @@
   var state = { lang: "zh", data: null, cur: 0, answers: {}, seconds: {}, saveTimer: null, saveMsg: "", poll: null, tick: null, busy: false, msg: "", sessionId: null, dirty: {} };
   function T() { return TEXT[state.lang]; }
 
-  function request(method, path, body) {
+  function request(method, path, body, keep) {
     var opts = { method: method, credentials: "same-origin", headers: { "X-Requested-With": "apdemo" } };
+    if (keep) opts.keepalive = true;   // 关页面时请求也能发出去
     if (body !== undefined) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
     return fetch(path, opts).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
@@ -89,7 +90,7 @@
       if (!state.data || state.sessionId !== (d.session && d.session.id) || !s) {   // 作答中不要用服务器的旧答案覆盖正在输入的内容
         state.answers = {}; state.seconds = {};
         if (d.session) d.session.items.forEach(function (it) { state.answers[it.id] = it.answer; state.seconds[it.id] = it.seconds; });
-        if (state.sessionId !== (d.session && d.session.id)) state.cur = 0;
+        if (state.sessionId !== (d.session && d.session.id)) state.cur = d.session && d.session.pos < d.session.items.length ? d.session.pos : 0;
       }
       state.sessionId = d.session ? d.session.id : null;
       state.data = d; render(); schedulePoll();
@@ -153,7 +154,7 @@
     s.items.forEach(function (it, i) {
       var li = el("li"); var b = el("button", answered(it) ? "done" : "", String(i + 1)); b.type = "button";
       b.setAttribute("aria-label", fill(T().q, { n: i + 1 }) + (answered(it) ? " ✓" : "")); if (i === state.cur) b.setAttribute("aria-current", "true");
-      b.addEventListener("click", function () { flush().then(function () { state.cur = i; renderToday(); }); }); li.appendChild(b); nav.appendChild(li);
+      b.addEventListener("click", function () { flush().then(function () { state.cur = i; request("PUT", "/api/student/practice/position", { index: i }).catch(function () {}); renderToday(); }); }); li.appendChild(b); nav.appendChild(li);
     });
     card.appendChild(nav);
     var it = s.items[state.cur];
@@ -169,7 +170,11 @@
     else renderText(card, it, keep);
     var tm = el("p", "timer", ""); tm.id = "timer"; card.appendChild(tm); updateTimer();
     var acts = el("div", "actions"); var sb = el("button", "btn primary", state.busy ? T().submitting : T().submit); sb.type = "button"; sb.id = "submit-btn"; sb.disabled = state.busy;
-    sb.addEventListener("click", askSubmit); acts.appendChild(sb); card.appendChild(acts);
+    sb.addEventListener("click", askSubmit); acts.appendChild(sb);
+    var xb = el("button", "btn", T().exit); xb.type = "button"; xb.id = "exit-btn";
+    xb.addEventListener("click", function () { clearInterval(state.tick); state.tick = null; flush().then(function () { return request("PUT", "/api/student/practice/position", { index: state.cur }).catch(function () {}); }).then(function () { window.location.href = "/apdemo?lang=" + state.lang; }); });
+    acts.appendChild(xb); card.appendChild(acts);
+    card.appendChild(el("p", "q-frame-note", T().exitHint));
     var m = el("p", "msg" + (state.msg ? " error" : ""), state.msg); m.setAttribute("role", "status"); m.id = "msg"; card.appendChild(m);
     startTick();
   }
@@ -217,11 +222,12 @@
     var jobs = s.items.filter(function (it) { return state.dirty[it.id]; }).map(function (it) {
       state.dirty[it.id] = false;
       var body = { answer: state.answers[it.id] || "", seconds: Math.floor(state.seconds[it.id] || 0) };
-      return request("PUT", "/api/student/practice/items/" + it.id, body);
+      return request("PUT", "/api/student/practice/items/" + it.id, body, true);
     });
     return Promise.all(jobs).then(function () { state.saveMsg = T().saved; setSave(); }, function () { state.saveMsg = T().saveFail; setSave(); });
   }
-  function updateTimer() { var it = curItem(), n = $("timer"); if (it && n) n.textContent = fill(T().elapsed, { m: Math.floor((state.seconds[it.id] || 0) / 60) }); }
+  function totalSeconds() { var s = state.data && state.data.session; return s ? s.items.reduce(function (n, it) { return n + (state.seconds[it.id] || 0); }, 0) : 0; }
+  function updateTimer() { var it = curItem(), n = $("timer"); if (it && n) n.textContent = fill(T().elapsed, { m: Math.floor((state.seconds[it.id] || 0) / 60), t: Math.floor(totalSeconds() / 60) }); }
   function startTick() {
     if (state.tick) return;
     var n = 0;

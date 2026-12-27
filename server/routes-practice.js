@@ -40,7 +40,7 @@ function payload(stu) {
   if (sess && ['ready', 'submitted'].includes(st.state)) {
     const done = sess.status === 'submitted';
     out.session = {
-      id: sess.id, status: sess.status, budgetMinutes: sess.budget_minutes, pickedBy: sess.picked_by, reason: sess.pick_reason, startedAt: sess.started_at, submittedAt: sess.submitted_at,
+      id: sess.id, status: sess.status, budgetMinutes: sess.budget_minutes, pos: sess.cur_pos || 0, pickedBy: sess.picked_by, reason: sess.pick_reason, startedAt: sess.started_at, submittedAt: sess.submitted_at,
       items: practice.itemRows(sess.id).map((r) => itemView(r, bank.questionView(db.prepare('SELECT * FROM bq_questions WHERE id = ?').get(r.question_id)), done)),
       grading: done ? db.prepare("SELECT COUNT(*) AS n FROM pr_items WHERE session_id = ? AND grade_status IN ('pending','running')").get(sess.id).n : 0
     };
@@ -75,6 +75,17 @@ function normalizeAnswer(v, text) {
   if (v.type === 'mcq') return practice.lettersOf(t, v.partCount).join(',');
   if ([...t].length > ANSWER_MAX) throw httpError(422, 'ANSWER_TOO_LONG', `答案不能超过 ${ANSWER_MAX} 个字符。`);
   return t;
+}
+
+async function savePosition(req, res, ctx) {
+  const stu = me(ctx);
+  const st = practice.stateFor(stu);
+  if (st.state !== 'ready') return sendJson(res, 200, { ok: false });
+  const body = await readJson(req);
+  const n = db.prepare('SELECT COUNT(*) AS n FROM pr_items WHERE session_id = ?').get(st.session.id).n;
+  if (!Number.isInteger(body.index) || body.index < 0 || body.index >= n) throw httpError(422, 'INVALID_POSITION', '题号不正确。');
+  db.prepare('UPDATE pr_sessions SET cur_pos = ? WHERE id = ?').run(body.index, st.session.id);
+  sendJson(res, 200, { ok: true });
 }
 
 async function saveAnswer(req, res, ctx, idText) {
@@ -143,6 +154,7 @@ async function student(req, res, pathname, ctx) {
   let m;
   if (pathname === '/api/student/practice' && req.method === 'GET') return sendJson(res, 200, payload(me(ctx)));
   if (pathname === '/api/student/practice/start' && req.method === 'POST') return start(res, ctx);
+  if (pathname === '/api/student/practice/position' && req.method === 'PUT') return savePosition(req, res, ctx);
   if (pathname === '/api/student/practice/start-early' && req.method === 'POST') return startEarly(res, ctx);
   if ((m = /^\/api\/student\/practice\/sessions\/([^/]+)$/.exec(pathname)) && req.method === 'GET') return sessionDetailForStudent(res, ctx, m[1]);
   if (pathname === '/api/student/practice/submit' && req.method === 'POST') return submit(res, ctx);

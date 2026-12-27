@@ -164,3 +164,38 @@ test("提前开始（接口）：没有安排 / 没选题库 / 时段已过时�
   const o = await loginCtx(playwright, baseURL, other.username);
   expect((await o.get("/api/student/practice/sessions/999999")).status()).toBe(404);
 });
+
+test("随时退出、随时回来：保存并退出后回来，答案、已用时间、做到第几题都在；退出期间不计时", async ({ page }) => {
+  const { stu } = await setup({ parts: 1 });
+  await login(page, stu.username);
+  await page.goto("/apdemo/practice?lang=zh");
+  const nav = page.locator(".nav button");
+  await expect(nav.first()).toBeVisible({ timeout: 15000 });
+  test.skip((await nav.count()) < 2, "时段太短，今天只选出 1 道题");
+  await page.locator("fieldset.part").first().getByText("C", { exact: true }).click();
+  await expect(page.locator("#save-state")).toHaveText("已自动保存", { timeout: 5000 });
+  await nav.nth(1).click();                                         // 去第 2 题
+  await expect(nav.nth(1)).toHaveAttribute("aria-current", "true");
+  await page.waitForTimeout(2500);                                  // 在第 2 题上停留一会儿，产生用时
+  await page.locator("#exit-btn").click();                          // 保存并退出 → 回首页
+  await expect(page).toHaveURL(/\/apdemo\?lang=zh/);
+  const row = (pos) => db.prepare("SELECT i.answer_text, i.seconds, s.cur_pos, s.status FROM pr_items i JOIN pr_sessions s ON s.id = i.session_id WHERE s.student_id = ? AND i.position = ?").get(stu.id, pos);
+  expect(row(1).answer_text).toBe("C");
+  expect(row(2).seconds).toBeGreaterThanOrEqual(2);
+  expect(row(1).cur_pos).toBe(1);                                    // 记住做到第 2 题
+  expect(row(1).status).toBe("open");                                // 退出不等于提交
+  const before = row(2).seconds;
+  await page.waitForTimeout(2000);                                   // 退出期间不计时
+  expect(row(2).seconds).toBe(before);
+  // 回来：停在第 2 题，第 1 题的答案还在，用时接着算
+  await page.goto("/apdemo/practice?lang=zh");
+  await expect(page.locator(".nav button").nth(1)).toHaveAttribute("aria-current", "true", { timeout: 15000 });
+  await page.locator(".nav button").first().click();
+  await expect(page.locator("fieldset.part").first().locator("input:checked")).toHaveValue("C");
+  await page.locator(".nav button").nth(1).click();
+  await expect(page.locator("#timer")).toContainText("今天累计");
+  await page.waitForTimeout(1500);
+  await page.locator("#exit-btn").click();
+  await expect(page).toHaveURL(/\/apdemo\?lang=zh/);
+  expect(row(2).seconds).toBeGreaterThan(before);
+});
