@@ -593,7 +593,9 @@ CREATE TABLE IF NOT EXISTS pr_summaries (
 `);
 if (!db.prepare('PRAGMA table_info(pr_sessions)').all().some((c) => c.name === 'cur_pos')) db.exec('ALTER TABLE pr_sessions ADD COLUMN cur_pos INTEGER NOT NULL DEFAULT 0');   // 21 = 学生做到第几题（退出后回来从这里继续）
 if (startVersion < 20) db.exec('PRAGMA user_version = 20');
+if (!db.prepare('PRAGMA table_info(pr_items)').all().some((c) => c.name === 'carried')) db.exec('ALTER TABLE pr_items ADD COLUMN carried INTEGER NOT NULL DEFAULT 0');   // 22 = 这道题是前几次没做完、顺延过来的
 if (startVersion < 21) db.exec('PRAGMA user_version = 21');
+if (startVersion < 22) db.exec('PRAGMA user_version = 22');
 
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 

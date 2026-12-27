@@ -29,7 +29,7 @@ function doneIds(sid) {
   for (const r of db.prepare('SELECT DISTINCT question_id FROM bq_attempts WHERE student_id = ? AND question_id IS NOT NULL').all(sid)) set.add(r.question_id);
   for (const r of db.prepare(`SELECT DISTINCT q.id FROM bq_questions q JOIN assessment_files af ON af.file_id = q.question_file_id AND af.role = 'question'
     JOIN assessments a ON a.id = af.assessment_id WHERE a.student_id = ?`).all(sid)) set.add(r.id);
-  for (const r of db.prepare("SELECT DISTINCT i.question_id FROM pr_items i JOIN pr_sessions s ON s.id = i.session_id WHERE s.student_id = ? AND s.status = 'submitted' AND i.answer_text != ''").all(sid)) set.add(r.question_id);
+  for (const r of db.prepare("SELECT i.question_id, i.answer_text FROM pr_items i JOIN pr_sessions s ON s.id = i.session_id WHERE s.student_id = ? AND s.status = 'submitted'").all(sid)) if (/[A-Za-z0-9]/.test(r.answer_text)) set.add(r.question_id);
   return set;
 }
 
@@ -84,10 +84,30 @@ const PICK_SYSTEM = (subject) => `You plan today's ${subject || 'AP'} practice s
 Choose a subset of the shortlist so that the sum of estimated minutes is at most the budget and close to it (at least 80% of it when the shortlist allows). Prefer questions with a high weakness match, but keep some variety of topics. Mix multiple-choice and free-response sensibly (roughly 45% of the time on multiple choice, the rest on free response) unless the student's data says otherwise. Put multiple-choice first, then free-response, easier before harder.
 Return "ids" (chosen ids in the order to do them, only ids from the shortlist, no repeats) and "reason": 1-2 English sentences saying how the set fits the student's weak points and the time. Reply in JSON.`;
 
+// 前几次提交的练习里完全没作答的题（顺延）：按练习日期从早到晚，只留还在候选池里的
+function carryIds(sid, poolIds) {
+  const rows = db.prepare(`SELECT i.question_id, i.answer_text FROM pr_items i JOIN pr_sessions s ON s.id = i.session_id
+    WHERE s.student_id = ? AND s.status = 'submitted' ORDER BY s.day, i.position`).all(sid);
+  const out = [];
+  for (const r of rows) if (!/[A-Za-z0-9]/.test(r.answer_text) && poolIds.has(r.question_id) && !out.includes(r.question_id)) out.push(r.question_id);
+  return out;
+}
+
 async function selectQuestions(stu, bankIds, budget, day) {
   const weights = weakWeights(stu.id, day);
-  const all = scored(pool(stu.id, bankIds), weights);
-  if (!all.length) return { items: [], by: 'program', reason: '' };
+  const all0 = scored(pool(stu.id, bankIds), weights);
+  // 当天没做完的题自动顺延：先排进这次练习（放得下的），剩下的时间再按薄弱点选新题
+  const carryList = carryIds(stu.id, new Set(all0.map((c) => c.v.id)));
+  const carried = []; let used = 0;
+  for (const id of carryList) { const c = all0.find((x) => x.v.id === id); const m = estOf(c.v); if (used + m <= budget) { carried.push(c); used += m; } }
+  const all = all0.filter((c) => !carried.includes(c));
+  const rest = await pickRest(all, budget - used);
+  const note = carried.length ? ` ${carried.length} unfinished question(s) from earlier sessions were carried over.` : '';
+  return { items: carried.map((c) => c.v).concat(rest.items), carriedIds: carried.map((c) => c.v.id), by: rest.by, reason: (rest.reason + note).trim().slice(0, 700) };
+}
+
+async function pickRest(all, budget) {
+  if (!all.length || budget < 1) return { items: [], by: 'program', reason: 'No new questions were needed.' };
   let items = programPick(all, budget), by = 'program', reason = 'Picked by the program from unused questions, weak points first.';
   const cfg = daily.aiConfig();
   if (cfg) {
@@ -128,7 +148,7 @@ async function generate(stu, nowDate, opts) {
       if (again) return again;
       const id = Number(db.prepare('INSERT INTO pr_sessions (student_id, day, start_hm, end_hm, budget_minutes, picked_by, pick_reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .run(stu.id, lp.day, plan.start_hm, plan.end_hm, budget, sel.by, sel.reason, now()).lastInsertRowid);
-      sel.items.forEach((v, i) => db.prepare('INSERT INTO pr_items (session_id, question_id, position) VALUES (?, ?, ?)').run(id, v.id, i + 1));
+      sel.items.forEach((v, i) => db.prepare('INSERT INTO pr_items (session_id, question_id, position, carried) VALUES (?, ?, ?, ?)').run(id, v.id, i + 1, sel.carriedIds.includes(v.id) ? 1 : 0));
       return db.prepare('SELECT * FROM pr_sessions WHERE id = ?').get(id);
     });
   } finally { generating.delete(key); }
@@ -235,7 +255,8 @@ async function gradeItem(itemId) {
   }
   saveItem(itemId, 'ok', result, '');
   const stu = studentRow(sess.student_id);
-  if (!db.prepare("SELECT 1 FROM bq_attempts WHERE source = 'practice' AND source_id = ? AND question_id = ?").get(sess.id, q.id)) {
+  // 完全没作答的题不写作答记录，也不算“做过”：会顺延到下一次练习
+  if (!result.noAnswer && !db.prepare("SELECT 1 FROM bq_attempts WHERE source = 'practice' AND source_id = ? AND question_id = ?").get(sess.id, q.id)) {
     db.prepare('INSERT INTO bq_attempts (question_id, bank_id, student_id, student_name, source, source_id, answer_text, answer_option, score, max_score, ai_feedback, seconds, answered_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
       .run(q.id, q.bank_id, sess.student_id, stu ? stu.username : '', 'practice', sess.id, v.type === 'frq' ? it.answer_text : '', v.type === 'mcq' ? it.answer_text : '', result.score, result.maxScore || null, String(result.feedback || '').slice(0, 1500), it.seconds, sess.submitted_at || now());
   }

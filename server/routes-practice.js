@@ -23,7 +23,7 @@ function itemView(it, v, sessionDone) {
   const out = {
     id: it.id, position: it.position, type: v.type, partCount: v.partCount, estMinutes: v.estMinutes, maxScore: v.type === 'frq' ? v.maxScore : null,
     year: v.year, number: v.number, files: [v.questionFileId, ...v.extraQuestionFileIds].map((f) => `/api/student/practice/files/${f}`),
-    answer: it.answer_text, seconds: it.seconds, status: it.grade_status
+    answer: it.answer_text, seconds: it.seconds, status: it.grade_status, carried: !!it.carried
   };
   if (sessionDone) {
     out.tags = v.tags;

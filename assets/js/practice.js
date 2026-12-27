@@ -10,7 +10,7 @@
       q: "第 {n} 题", mcq: "选择题", frq: "FRQ", about: "约 {n} 分钟", parts: "第 {n} 小问", open: "在新标签页打开题目（PDF）",
       pdfLoading: "正在加载题目…", pdfFailed: "题目没能逐页显示，请用下面的链接在新标签页打开。", pdfPage: "题目第 {n} / {total} 页",
       ansLabel: "我的答案", ansPlaceholder: "在这里写下你的答案……", saved: "已自动保存", saving: "保存中…", saveFail: "保存失败，请检查网络。",
-      elapsed: "这道题已用 {m} 分钟（今天累计 {t} 分钟）", exit: "保存并退出", exitHint: "可以随时退出，退出后不计时；回来会从这里继续。", resumed: "欢迎回来，已回到上次做到的地方。", total: "今天共 {n} 题，建议用时约 {m} 分钟，时段 {start}–{end}",
+      elapsed: "这道题已用 {m} 分钟（今天累计 {t} 分钟）", exit: "保存并退出", carried: "上次没做完的题", exitHint: "可以随时退出，退出后不计时；回来会从这里继续。", resumed: "欢迎回来，已回到上次做到的地方。", total: "今天共 {n} 题，建议用时约 {m} 分钟，时段 {start}–{end}",
       submit: "提交今天的练习", submitting: "提交中…", confirmSubmit: "提交后就不能再修改了。确定提交吗？", confirmOk: "确定提交", cancel: "取消",
       unanswered: "还有 {n} 题没有作答。",
       states: {
@@ -31,7 +31,7 @@
       q: "Question {n}", mcq: "Multiple choice", frq: "FRQ", about: "about {n} min", parts: "Part {n}", open: "Open the question (PDF) in a new tab",
       pdfLoading: "Loading the question…", pdfFailed: "Could not show every page here; use the link below to open the PDF in a new tab.", pdfPage: "Question page {n} of {total}",
       ansLabel: "My answer", ansPlaceholder: "Write your answer here…", saved: "Saved automatically", saving: "Saving…", saveFail: "Could not save. Please check your connection.",
-      elapsed: "{m} min on this question ({t} min so far today)", exit: "Save and leave", exitHint: "You can leave at any time. The timer stops while you are away, and you will continue from here.", resumed: "Welcome back. You are where you left off.", total: "{n} questions today, about {m} minutes, window {start}–{end}",
+      elapsed: "{m} min on this question ({t} min so far today)", exit: "Save and leave", carried: "Unfinished from last time", exitHint: "You can leave at any time. The timer stops while you are away, and you will continue from here.", resumed: "Welcome back. You are where you left off.", total: "{n} questions today, about {m} minutes, window {start}–{end}",
       submit: "Submit today's practice", submitting: "Submitting…", confirmSubmit: "You cannot change your answers after submitting. Submit now?", confirmOk: "Yes, submit", cancel: "Cancel",
       unanswered: "{n} question(s) are still unanswered.",
       states: {
@@ -162,6 +162,7 @@
     var meta = el("ul", "q-meta");
     meta.appendChild(el("li", "chip", it.type === "mcq" ? T().mcq : T().frq));
     if (it.estMinutes) meta.appendChild(el("li", "chip warn", fill(T().about, { n: it.estMinutes })));
+    if (it.carried) meta.appendChild(el("li", "chip", T().carried));
     card.appendChild(meta);
     var url = it.files[0];
     card.appendChild(window.PdfView.create(url, { frameCls: "q-frame", canvasCls: "q-frame", title: fill(T().q, { n: state.cur + 1 }), loading: T().pdfLoading, failed: T().pdfFailed, page: function (n, tot) { return fill(T().pdfPage, { n: n, total: tot }); } }));

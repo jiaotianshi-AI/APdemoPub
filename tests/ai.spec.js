@@ -2463,10 +2463,10 @@ test("每日练习：整个流程——学生作答（选择题 + FRQ）、提�
   expect(JSON.stringify(fin)).not.toMatch(/answerKey|rubric/i);
   // 作答记录（题库使用日志）
   const att = gdb.prepare("SELECT * FROM bq_attempts WHERE student_id = ? AND source = 'practice' ORDER BY id").all(s.stu.id);
-  expect(att.length).toBe(3);
+  expect(att.length).toBe(2);                                              // 没作答的那题不写作答记录（会顺延）
   expect(att.find((a) => a.question_id === qIdOf(s, items[2])).seconds).toBe(300);
   // 提交后今天的题不会再出新的；做过的题明天不会再出
-  expect(prac.doneIds(s.stu.id).size).toBeGreaterThanOrEqual(3);
+  expect(prac.doneIds(s.stu.id).size).toBe(2);   // 没作答的那题不算做过，会顺延
   // 家长看到记录
   const ov = await (await s.sctx.get(`/api/supervisor/practice/students/${s.stu.id}`)).json();
   expect(ov.sessions[0]).toMatchObject({ status: "submitted", questions: 3, answered: 2, pending: 0, errors: 0 });
@@ -2534,5 +2534,29 @@ test("每日练习：前一天没提交的练习到了第二天自动提交；�
   expect(d.weekly[0].content.summary).toBe("Mock weekly summary.");
   expect(d.weekly[0].content.stats.completed).toBe(1);
   expect((await s.sctx.post(`${base}/weeks/${dly.addDays(ws, 1)}/summary`, { headers: H })).status()).toBe(422);   // 不是周一
+  await s.admin.dispose();
+});
+
+test("每日练习：当天没做完的题自动顺延——下一次练习里排在最前面，标记“顺延”；做过的不会再出；预算放不下的不硬塞", async ({ playwright, baseURL, request }) => {
+  const s = await practiceSetup(playwright, baseURL, request, { mcq: 5, frq: 0, est: 5 });
+  const n = nowLocal(); const y = dly.addDays(n.day, -1);
+  const [a, b, c] = s.m.questions;
+  // 昨天的练习已提交：a 答了，b、c 没作答
+  const sid = Number(gdb.prepare("INSERT INTO pr_sessions (student_id, day, status, start_hm, end_hm, budget_minutes, created_at, submitted_at) VALUES (?, ?, 'submitted', '19:00', '20:00', 60, ?, ?)").run(s.stu.id, y, new Date().toISOString(), new Date().toISOString()).lastInsertRowid);
+  [[a, "A"], [b, ""], [c, ""]].forEach(([q, ans], i) => gdb.prepare("INSERT INTO pr_items (session_id, question_id, position, answer_text, grade_status) VALUES (?, ?, ?, ?, 'ok')").run(sid, q.id, i + 1, ans));
+  gdb.prepare("INSERT INTO bq_attempts (question_id, bank_id, student_id, student_name, source, source_id, answered_at) VALUES (?, ?, ?, ?, 'practice', ?, ?)").run(a.id, s.m.bankId, s.stu.id, s.stu.username, sid, new Date().toISOString());
+  expect(prac.doneIds(s.stu.id).has(a.id)).toBe(true);
+  expect(prac.doneIds(s.stu.id).has(b.id)).toBe(false);
+  // 今天只有 10 分钟（2 道）：顺延的 b、c 占满，不再选新题
+  const w = s.planNow([s.m.bankId], 10);
+  const d = await s.ready();
+  const ids = d.session.items.map((it) => qIdOf(s, it));
+  const want = Math.floor(w.minutes / 5);
+  expect(ids.slice(0, Math.min(2, want))).toEqual([b.id, c.id].slice(0, Math.min(2, want)));   // 顺延的排最前面（按原来的顺序）
+  expect(d.session.items.slice(0, Math.min(2, want)).every((it) => it.carried)).toBe(true);
+  expect(ids).not.toContain(a.id);                                                              // 做过的不再出
+  expect(d.session.items.length).toBe(want);
+  if (want > 2) expect(d.session.items.slice(2).every((it) => !it.carried)).toBe(true);
+  expect(d.session.reason).toContain("carried over");
   await s.admin.dispose();
 });
