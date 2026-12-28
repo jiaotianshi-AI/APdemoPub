@@ -34,6 +34,7 @@ async function scenario(playwright, baseURL) {
 async function open(page, d) {
   await page.goto("/supervisor");
   await page.getByRole("button", { name: new RegExp(d.stu.username) }).click();
+  await page.getByRole("tab", { name: "学习分析" }).click();
   await expect(page.locator("#daily-area")).toBeVisible();
   await page.locator("#d-analysis-panel > summary").click();
 }

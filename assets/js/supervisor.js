@@ -276,7 +276,7 @@
       b.appendChild(el("span", "sub", (s.subject ? s.subject : "未设置学习科目") + "　·　" + s.tzLabel.zh.replace("，", " ")));
       if (s.direction === "writing" && s.promptsLeft !== null && s.promptsLeft < s.lowPrompts) b.appendChild(el("span", "badge warn", "题目不足（剩 " + s.promptsLeft + "）"));
       if (s.direction === "writing" && s.writingFlags > 0) b.appendChild(el("span", "badge flag", "安全提醒（" + s.writingFlags + "）"));
-      if (s.direction === "apdemo" && s.dailyToReview > 0) b.appendChild(el("span", "badge warn", "每日一题待评分（" + s.dailyToReview + "）"));
+      if (s.direction === "apdemo" && s.dailyToReview > 0 && /[?&]legacy=1/.test(window.location.search)) b.appendChild(el("span", "badge warn", "每日一题待评分（" + s.dailyToReview + "）"));
       if (s.direction === "writing" && s.missedStreak >= 3) b.appendChild(el("span", "badge warn", "连续 " + s.missedStreak + " 天未完成"));
       b.addEventListener("click", function () { selectStudent(s.id); });
       li.appendChild(b);

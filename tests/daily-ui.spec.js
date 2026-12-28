@@ -229,8 +229,9 @@ test("学生上传手写答案 PDF：显示文件、可以删除；只收 PDF", 
 test("督导者面板：设置日程和范围、添加/编辑/停用题库、查看作答并评分、学生按钮上的待评分提示", async ({ page, playwright, baseURL }) => {
   const { sup, stu, s } = await scenario(playwright, baseURL, { nQuestions: 1, schedule: false });
   await login(page, sup.username);
-  await page.goto("/supervisor");
+  await page.goto("/supervisor?legacy=1");   // 旧的“每日一题”面板暂时隐藏，加 ?legacy=1 才显示
   await page.getByRole("button", { name: new RegExp(stu.username) }).click();
+  await page.getByRole("tab", { name: "每日练习" }).click();
   await expect(page.locator("#daily-area")).toBeVisible();
   await expect(page.locator("#d-sched-sum")).toContainText("还没设置");
   // 设置
@@ -310,8 +311,9 @@ test("督导者面板（手机）：无横向滚动；写作学生不显示每�
   const w = await makeWritingStudent(); linkSupervisor(sup.id, w.id);
   await page.setViewportSize({ width: 390, height: 844 });
   await login(page, sup.username);
-  await page.goto("/supervisor");
+  await page.goto("/supervisor?legacy=1");   // 旧的“每日一题”面板暂时隐藏，加 ?legacy=1 才显示
   await page.getByRole("button", { name: new RegExp(stu.username) }).click();
+  await page.getByRole("tab", { name: "每日练习" }).click();
   await expect(page.locator("#daily-area")).toBeVisible();
   for (const p of ["#d-sched-panel", "#d-bank-panel", "#d-records-panel"]) await page.locator(p + " > summary").click();
   await noHScroll(page);

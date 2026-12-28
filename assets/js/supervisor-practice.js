@@ -149,7 +149,36 @@
   }
   function addDays(day, n) { var x = new Date(day + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); }
 
+  /* ---------- 三个标签：每日练习 / 每周一测 / 学习分析（旧的“每日一题”面板暂时隐藏；网址加 ?legacy=1 可临时显示） ---------- */
+  var TAB_KEY = "sv_ap_tab";
+  function curTab() { try { var t = window.localStorage.getItem(TAB_KEY); return t === "practice" || t === "analysis" ? t : "weekly"; } catch (e) { return "weekly"; } }
+  function setTab(t, focus) {
+    var c = document.querySelector("main .content, .content"); if (!c) return;
+    c.setAttribute("data-tab", t);
+    Array.prototype.forEach.call(document.querySelectorAll(".ap-tab"), function (b) { var on = b.getAttribute("data-tab") === t; b.setAttribute("aria-selected", on ? "true" : "false"); b.tabIndex = on ? 0 : -1; if (on && focus) b.focus(); });
+    try { window.localStorage.setItem(TAB_KEY, t); } catch (e) { /* 忽略 */ }
+  }
+  function initTabs() {
+    var c = document.querySelector(".content"); if (!c) return;
+    try { if (new URLSearchParams(window.location.search).get("legacy") === "1") c.setAttribute("data-legacy", "1"); } catch (e) { /* ignore */ }
+    var order = ["practice", "weekly", "analysis"];
+    Array.prototype.forEach.call(document.querySelectorAll(".ap-tab"), function (b) {
+      b.addEventListener("click", function () { setTab(b.getAttribute("data-tab")); });
+      b.addEventListener("keydown", function (e) {
+        var i = order.indexOf(b.getAttribute("data-tab")), n = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : null;
+        if (n === null) return; e.preventDefault(); setTab(order[(n + 3) % 3], true);
+      });
+    });
+    document.addEventListener("sv:student", function (e) {
+      var s = e.detail.student, ap = !!s && s.direction === "apdemo";
+      if (ap) c.setAttribute("data-ap", "1"); else c.removeAttribute("data-ap");
+      $("ap-tabs").hidden = !ap;
+      setTab(curTab());
+    });
+  }
+
   function init() {
+    initTabs();
     $("p-gen-this").addEventListener("click", function () { genWeekly("this"); });
     $("p-gen-last").addEventListener("click", function () { genWeekly("last"); });
     document.addEventListener("sv:student", function (e) {

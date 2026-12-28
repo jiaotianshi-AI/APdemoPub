@@ -396,3 +396,15 @@ details.panel-block[open] > summary { margin-bottom: 6px; }
 .p-weekly-act { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 8px; }
 .p-bank { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 8px; border: 1px solid var(--c-border); border-radius: 10px; cursor: pointer; }
 .p-bank input[type="checkbox"] { width: 22px; height: 22px; margin: 0; flex: none; cursor: pointer; }
+
+/* ---------- AP 学生的三个标签：每日练习 / 每周一测 / 学习分析 ---------- */
+.ap-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 12px; }
+.ap-tab { min-height: 44px; padding: 0 18px; border: 1px solid #94a3b8; border-radius: 22px; background: var(--c-card); font: inherit; font-weight: 600; cursor: pointer; }
+.ap-tab[aria-selected="true"] { background: var(--c-primary); border-color: var(--c-primary); color: #ffffff; }
+.ap-tab:focus-visible { outline: 3px solid var(--c-primary-dark); outline-offset: 2px; }
+.content[data-ap="1"][data-tab="practice"] #lists, .content[data-ap="1"][data-tab="practice"] #status, .content[data-ap="1"][data-tab="practice"] #new-btn,
+.content[data-ap="1"][data-tab="analysis"] #lists, .content[data-ap="1"][data-tab="analysis"] #status, .content[data-ap="1"][data-tab="analysis"] #new-btn,
+.content[data-ap="1"][data-tab="weekly"] #daily-area { display: none; }
+.content[data-ap="1"][data-tab="practice"] #d-analysis-panel, .content[data-ap="1"][data-tab="analysis"] #p-panel { display: none; }
+.content:not([data-legacy="1"]) .legacy-daily { display: none; }
+@media (max-width: 480px) { .ap-tab { flex: 1 1 auto; padding: 0 10px; } }

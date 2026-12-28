@@ -93,6 +93,7 @@ test("家长页“每日练习”面板：设置下周每天的时段和题库�
   await login(page, sup.username);
   await page.goto("/supervisor");
   await page.getByRole("button", { name: new RegExp(stu.username) }).click();
+  await page.getByRole("tab", { name: "每日练习" }).click();
   await expect(page.locator("#p-panel")).toBeVisible();
   await expect(page.locator("#p-sum")).toContainText("下一次");
   const next = page.locator(".p-week").nth(1);
@@ -118,6 +119,7 @@ test("家长页“每日练习”面板：设置下周每天的时段和题库�
   // 重新进入后设置还在；手机无横向滚动
   await page.reload();
   await page.getByRole("button", { name: new RegExp(stu.username) }).click();
+  await expect(page.getByRole("tab", { name: "每日练习" })).toHaveAttribute("aria-selected", "true");   // 记住上次选的标签
   await expect(page.locator(".p-week").nth(1).getByLabel("周三 开始时间")).toHaveValue("19:30");
   await page.setViewportSize({ width: 390, height: 844 });
   await noHScroll(page);
@@ -198,4 +200,41 @@ test("随时退出、随时回来：保存并退出后回来，答案、已用�
   await page.locator("#exit-btn").click();
   await expect(page).toHaveURL(/\/apdemo\?lang=zh/);
   expect(row(2).seconds).toBeGreaterThan(before);
+});
+
+test("家长页三个标签：每日练习 / 每周一测 / 学习分析，一次只显示一个；旧的每日一题面板默认隐藏；写作学生没有标签；键盘左右键切换", async ({ page }) => {
+  const { sup, stu } = await setup();
+  const w = await makeUser("student", "putab", "Writing");
+  require("../server/db").db.prepare("UPDATE accounts SET grade = '4' WHERE id = ?").run(w.id);
+  linkSupervisor(sup.id, w.id);
+  await login(page, sup.username);
+  await page.goto("/supervisor");
+  await page.getByRole("button", { name: new RegExp(stu.username) }).click();
+  const tabs = page.getByRole("tab");
+  await expect(tabs).toHaveText(["每日练习", "每周一测", "学习分析"]);
+  await expect(page.getByRole("tab", { name: "每周一测" })).toHaveAttribute("aria-selected", "true");   // 默认显示原来的测试列表
+  await expect(page.locator("#new-btn")).toBeVisible();
+  await expect(page.locator("#p-panel")).toBeHidden();
+  await expect(page.locator("#d-analysis-panel")).toBeHidden();
+  await page.getByRole("tab", { name: "每日练习" }).click();
+  await expect(page.locator("#p-panel")).toBeVisible();
+  await expect(page.locator("#new-btn")).toBeHidden();
+  await expect(page.locator("#lists")).toBeHidden();
+  await expect(page.locator("#d-analysis-panel")).toBeHidden();
+  for (const id of ["#d-sched-panel", "#d-bank-panel", "#d-records-panel"]) await expect(page.locator(id)).toBeHidden();   // 旧的每日一题
+  await page.getByRole("tab", { name: "每日练习" }).press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "每周一测" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "每周一测" }).press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "学习分析" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#d-analysis-panel")).toBeVisible();
+  await expect(page.locator("#p-panel")).toBeHidden();
+  // 写作学生：没有标签
+  await page.getByRole("button", { name: new RegExp(w.username) }).click();
+  await expect(page.locator("#ap-tabs")).toBeHidden();
+  await expect(page.locator("#writing-area")).toBeVisible();
+  // 手机：标签不撑出横向滚动，触控区够大
+  await page.getByRole("button", { name: new RegExp(stu.username) }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await noHScroll(page);
+  for (const b of await page.getByRole("tab").all()) expect((await b.boundingBox()).height).toBeGreaterThanOrEqual(44);
 });
