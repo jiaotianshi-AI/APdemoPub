@@ -93,9 +93,9 @@ function carryIds(sid, poolIds) {
   return out;
 }
 
-async function selectQuestions(stu, bankIds, budget, day) {
+async function selectQuestions(stu, bankIds, budget, day, exclude) {
   const weights = weakWeights(stu.id, day);
-  const all0 = scored(pool(stu.id, bankIds), weights);
+  const all0 = scored(pool(stu.id, bankIds), weights).filter((c) => !(exclude && exclude.has(c.v.id)));
   // 当天没做完的题自动顺延：先排进这次练习（放得下的），剩下的时间再按薄弱点选新题
   const carryList = carryIds(stu.id, new Set(all0.map((c) => c.v.id)));
   const carried = []; let used = 0;
@@ -214,6 +214,32 @@ function nextPlan(stu, lp) {
   return null;
 }
 
+/* ---------- 加练：当天做完后，家长可再加 30 / 60 / 120 分钟 ---------- */
+const EXTRA_MINUTES = [30, 60, 120];
+// 返回 { ok, added, reason } 或抛 { code, message }
+async function addExtra(stu, minutes) {
+  if (!EXTRA_MINUTES.includes(minutes)) throw Object.assign(new Error('加练时长只能是 30、60 或 120 分钟。'), { code: 'INVALID_MINUTES', status: 422 });
+  const lp = daily.localParts(stu.timezone, new Date());
+  const sess = db.prepare('SELECT * FROM pr_sessions WHERE student_id = ? AND day = ?').get(stu.id, lp.day);
+  if (!sess) throw Object.assign(new Error('今天还没有练习，不能加练。'), { code: 'NO_SESSION', status: 409 });
+  if (sess.status !== 'submitted') throw Object.assign(new Error('学生今天的练习还没做完（或上一次加练还没交），做完后才能再加练。'), { code: 'NOT_DONE', status: 409 });
+  const key = 'x' + sess.id;
+  if (generating.has(key)) throw Object.assign(new Error('正在为加练选题，请稍等几秒。'), { code: 'BUSY', status: 409 });
+  generating.add(key);
+  try {
+    const have = new Set(db.prepare('SELECT question_id FROM pr_items WHERE session_id = ?').all(sess.id).map((r) => r.question_id));
+    const sel = await selectQuestions(stu, bankIdsOf(stu.id, weekStartOf(lp.day)), minutes, lp.day, have);
+    if (!sel.items.length) throw Object.assign(new Error('选定的题库里没有可加练的新题了。可以给学生再选一个题库。'), { code: 'NO_QUESTIONS', status: 409 });
+    const pos0 = db.prepare('SELECT COALESCE(MAX(position), 0) AS p FROM pr_items WHERE session_id = ?').get(sess.id).p;
+    require('./db').transaction(() => {
+      sel.items.forEach((v, i) => db.prepare('INSERT INTO pr_items (session_id, question_id, position, carried, extra) VALUES (?, ?, ?, ?, 1)').run(sess.id, v.id, pos0 + i + 1, sel.carriedIds.includes(v.id) ? 1 : 0));
+      db.prepare("UPDATE pr_sessions SET status = 'open', submitted_at = NULL, budget_minutes = budget_minutes + ?, extra_minutes = extra_minutes + ?, cur_pos = 0, started_at = COALESCE(started_at, ?), pick_reason = substr(pick_reason || ?, 1, 900) WHERE id = ?")
+        .run(minutes, minutes, now(), ` Extra practice (+${minutes} min): ${sel.reason}`, sess.id);
+    });
+    return { added: sel.items.length, minutes };
+  } finally { generating.delete(key); }
+}
+
 /* ---------- 提交和评分 ---------- */
 const queue = []; let running = false;
 const saveItem = (id, status, result, error) => db.prepare('UPDATE pr_items SET grade_status = ?, result = ?, error = ? WHERE id = ?').run(status, result ? JSON.stringify(result) : '', error || '', id);
@@ -222,7 +248,7 @@ function submit(sessionId) {
   const s = db.prepare('SELECT * FROM pr_sessions WHERE id = ?').get(sessionId);
   if (!s || s.status !== 'open') return false;
   db.prepare("UPDATE pr_sessions SET status = 'submitted', submitted_at = ? WHERE id = ? AND status = 'open'").run(now(), sessionId);
-  for (const it of db.prepare('SELECT id FROM pr_items WHERE session_id = ?').all(sessionId)) { db.prepare("UPDATE pr_items SET grade_status = 'pending' WHERE id = ?").run(it.id); enqueue(it.id); }
+  for (const it of db.prepare("SELECT id FROM pr_items WHERE session_id = ? AND grade_status != 'ok'").all(sessionId)) { db.prepare("UPDATE pr_items SET grade_status = 'pending' WHERE id = ?").run(it.id); enqueue(it.id); }   // 加练后再交卷：之前已评好的题不重评
   return true;
 }
 function enqueue(itemId) { if (!queue.includes(itemId)) queue.push(itemId); pump(); }
@@ -439,4 +465,4 @@ async function startEarly(stu) {
   return stateFor(stu);
 }
 
-module.exports = { startEarly, LEAD_MIN, hmMin, dowOf, weekStartOf, planDay, bankIdsOf, doneIds, weakWeights, pool, estOf, programPick, scored, selectQuestions, generate, stateFor, nextPlan, submit, retryItem, resume, summarizeDay, summarizeWeek, weekStats, itemRows, lettersOf, tick, exhausted };
+module.exports = { addExtra, EXTRA_MINUTES, startEarly, LEAD_MIN, hmMin, dowOf, weekStartOf, planDay, bankIdsOf, doneIds, weakWeights, pool, estOf, programPick, scored, selectQuestions, generate, stateFor, nextPlan, submit, retryItem, resume, summarizeDay, summarizeWeek, weekStats, itemRows, lettersOf, tick, exhausted };

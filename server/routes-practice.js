@@ -23,7 +23,7 @@ function itemView(it, v, sessionDone) {
   const out = {
     id: it.id, position: it.position, type: v.type, partCount: v.partCount, estMinutes: v.estMinutes, maxScore: v.type === 'frq' ? v.maxScore : null,
     year: v.year, number: v.number, files: [v.questionFileId, ...v.extraQuestionFileIds].map((f) => `/api/student/practice/files/${f}`),
-    answer: it.answer_text, seconds: it.seconds, status: it.grade_status, carried: !!it.carried
+    answer: it.answer_text, seconds: it.seconds, status: it.grade_status, carried: !!it.carried, extra: !!it.extra
   };
   if (sessionDone) {
     out.tags = v.tags;
@@ -43,7 +43,7 @@ function payload(stu) {
     const done = sess.status === 'submitted';
     out.session = {
       id: sess.id, status: sess.status, budgetMinutes: sess.budget_minutes, pos: sess.cur_pos || 0, pickedBy: sess.picked_by, reason: sess.pick_reason, startedAt: sess.started_at, submittedAt: sess.submitted_at,
-      items: practice.itemRows(sess.id).map((r) => itemView(r, bank.questionView(db.prepare('SELECT * FROM bq_questions WHERE id = ?').get(r.question_id)), done)),
+      items: practice.itemRows(sess.id).filter((r) => done || !sess.extra_minutes || r.extra).map((r) => itemView(r, bank.questionView(db.prepare('SELECT * FROM bq_questions WHERE id = ?').get(r.question_id)), done)),
       grading: done ? db.prepare("SELECT COUNT(*) AS n FROM pr_items WHERE session_id = ? AND grade_status IN ('pending','running')").get(sess.id).n : 0
     };
     if (done) { const s = db.prepare("SELECT content FROM pr_summaries WHERE student_id = ? AND kind = 'daily' AND period = ?").get(stu.id, sess.day); out.summary = s ? parseJson(s.content, null) : null; }
@@ -93,7 +93,8 @@ async function savePosition(req, res, ctx) {
 async function saveAnswer(req, res, ctx, idText) {
   const it = ownItem(ctx, idText);
   const stu = me(ctx);
-  requireReady(stu, it.session_id);
+  const stx = requireReady(stu, it.session_id);
+  if (stx.session.extra_minutes && !it.extra) throw httpError(409, 'LOCKED', '这道题已经交过了，不能再改。');
   const body = await readJson(req);
   const v = bank.questionView(db.prepare('SELECT * FROM bq_questions WHERE id = ?').get(it.question_id));
   const patch = {};
@@ -180,7 +181,7 @@ function weekView(stu, ws) {
     const day = daily.addDays(ws, i);
     const p = practice.planDay(stu.id, day);
     const s = db.prepare('SELECT * FROM pr_sessions WHERE student_id = ? AND day = ?').get(stu.id, day);
-    days.push({ day, dow: i, start: p ? p.start_hm : '', end: p ? p.end_hm : '', session: s ? { id: s.id, status: s.status } : null });
+    days.push({ day, dow: i, start: p ? p.start_hm : '', end: p ? p.end_hm : '', session: s ? { id: s.id, status: s.status, extra: s.extra_minutes || 0 } : null });
   }
   return { start: ws, days, bankIds: practice.bankIdsOf(stu.id, ws) };
 }
@@ -262,6 +263,12 @@ function sessionDetail(res, ctx, idText, sidText) {
 async function supervisor(req, res, pathname, ctx) {
   let m;
   if ((m = /^\/api\/supervisor\/practice\/students\/([^/]+)$/.exec(pathname)) && req.method === 'GET') return overview(res, requireStudent(ctx, m[1]));
+  if ((m = /^\/api\/supervisor\/practice\/students\/([^/]+)\/extra$/.exec(pathname)) && req.method === 'POST') {
+    const stu = requireStudent(ctx, m[1]);
+    const body = await readJson(req);
+    try { const r = await practice.addExtra(stu, body.minutes); audit(ctx.account.username, 'practice_extra', String(stu.id), `+${r.minutes} min, ${r.added} questions`); return sendJson(res, 200, r); }
+    catch (e) { if (e && e.status) throw httpError(e.status, e.code, e.message); throw e; }
+  }
   if ((m = /^\/api\/supervisor\/practice\/students\/([^/]+)\/weeks\/([^/]+)$/.exec(pathname)) && req.method === 'PUT') return saveWeek(req, res, ctx, m[1], m[2]);
   if ((m = /^\/api\/supervisor\/practice\/students\/([^/]+)\/sessions\/([^/]+)$/.exec(pathname)) && req.method === 'GET') return sessionDetail(res, ctx, m[1], m[2]);
   if ((m = /^\/api\/supervisor\/practice\/students\/([^/]+)\/items\/([^/]+)\/retry$/.exec(pathname)) && req.method === 'POST') {

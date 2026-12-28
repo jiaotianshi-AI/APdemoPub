@@ -243,3 +243,28 @@ test("家长页三个标签：每日练习 / 每周一测 / 学习分析，一�
   await noHScroll(page);
   for (const b of await page.getByRole("tab").all()) expect((await b.boundingBox()).height).toBeGreaterThanOrEqual(44);
 });
+
+test("家长页：当天练习做完后，本周安排的今天这一行出现“加练 半小时/1 小时/2 小时”，点了追加题目并提示；加练没做完时按钮消失", async ({ page }) => {
+  const sup = await makeUser("supervisor", "puixsup");
+  const stu = await makeUser("student", "puixstu", "AP Biology");
+  linkSupervisor(sup.id, stu.id);
+  const bk = seedBank(["x1.pdf", "x2.pdf", "x3.pdf", "x4.pdf", "x5.pdf", "x6.pdf", "x7.pdf", "x8.pdf"], { type: "mcq" });
+  db.prepare("UPDATE bq_questions SET est_minutes = 5, answer_key = 'A', tags = '[]' WHERE bank_id = ?").run(bk.bankId);
+  const lp = dly.localParts("America/Vancouver", new Date());
+  db.prepare("INSERT INTO pr_days (student_id, day, start_hm, end_hm) VALUES (?, ?, '00:00', '01:00')").run(stu.id, lp.day);
+  db.prepare("INSERT INTO pr_banks (student_id, week_start, bank_id) VALUES (?, ?, ?)").run(stu.id, wkStart(lp.day), bk.bankId);
+  const sid = Number(db.prepare("INSERT INTO pr_sessions (student_id, day, status, start_hm, end_hm, budget_minutes, created_at, started_at, submitted_at) VALUES (?, ?, 'submitted', '00:00', '01:00', 60, ?, ?, ?)").run(stu.id, lp.day, new Date().toISOString(), new Date().toISOString(), new Date().toISOString()).lastInsertRowid);
+  db.prepare("INSERT INTO pr_items (session_id, question_id, position, answer_text, grade_status) VALUES (?, ?, 1, 'A', 'ok')").run(sid, bk.questions[0].id);
+  db.prepare("INSERT INTO bq_attempts (question_id, bank_id, student_id, student_name, source, source_id, answered_at) VALUES (?, ?, ?, ?, 'practice', ?, ?)").run(bk.questions[0].id, bk.bankId, stu.id, stu.username, sid, new Date().toISOString());
+  await login(page, sup.username);
+  await page.goto("/supervisor");
+  await page.getByRole("button", { name: new RegExp(stu.username) }).click();
+  await page.getByRole("tab", { name: "每日练习" }).click();
+  const extra = page.locator(".p-extra");
+  await expect(extra.getByRole("button")).toHaveText(["半小时", "1 小时", "2 小时"]);
+  await extra.getByRole("button", { name: "加练半小时" }).click();
+  await expect(page.locator("#p-msg")).toContainText("已加练 半小时", { timeout: 20000 });
+  await expect(page.locator(".p-extra")).toHaveCount(0);                          // 加练还没交：按钮消失
+  await expect(page.locator("#p-weeks")).toContainText("加练进行中");
+  expect(db.prepare("SELECT COUNT(*) AS n FROM pr_items WHERE session_id = ? AND extra = 1").get(sid).n).toBeGreaterThanOrEqual(5);
+});

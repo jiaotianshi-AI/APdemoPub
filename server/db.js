@@ -623,7 +623,11 @@ CREATE TABLE IF NOT EXISTS bq_draft_msgs (
 CREATE INDEX IF NOT EXISTS idx_bq_dm_job ON bq_draft_msgs (job_id);
 `);
 if (startVersion < 22) db.exec('PRAGMA user_version = 22');
+// 24 = 每日练习“加练”：当天做完后家长可加 30 / 60 / 120 分钟，新题追加到当天的练习里（extra=1），学生交卷后一并评分
+if (!db.prepare('PRAGMA table_info(pr_items)').all().some((c) => c.name === 'extra')) db.exec('ALTER TABLE pr_items ADD COLUMN extra INTEGER NOT NULL DEFAULT 0');
+if (!db.prepare('PRAGMA table_info(pr_sessions)').all().some((c) => c.name === 'extra_minutes')) db.exec('ALTER TABLE pr_sessions ADD COLUMN extra_minutes INTEGER NOT NULL DEFAULT 0');
 if (startVersion < 23) db.exec('PRAGMA user_version = 23');
+if (startVersion < 24) db.exec('PRAGMA user_version = 24');
 
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 

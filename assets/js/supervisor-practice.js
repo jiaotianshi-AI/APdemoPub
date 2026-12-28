@@ -53,7 +53,20 @@
       var s = el("input"); s.type = "time"; s.value = day.start; s.disabled = past || locked; s.setAttribute("aria-label", DAY[i] + " 开始时间");
       var e = el("input"); e.type = "time"; e.value = day.end; e.disabled = past || locked; e.setAttribute("aria-label", DAY[i] + " 结束时间");
       row.appendChild(s); row.appendChild(el("span", "", "到")); row.appendChild(e);
-      if (locked) row.appendChild(el("span", "p-note", day.session.status === "submitted" ? "已完成" : "已生成题目"));
+      if (locked) row.appendChild(el("span", "p-note", day.session.status === "submitted" ? "已完成" + (day.session.extra ? "（含加练 " + day.session.extra + " 分钟）" : "") : (day.session.extra ? "加练进行中" : "已生成题目")));
+      if (locked && day.session.status === "submitted" && day.day === d.today) {   // 当天做完了：可以再加练
+        var xr = el("span", "p-extra"); xr.appendChild(el("span", "p-note", "加练："));
+        [[30, "半小时"], [60, "1 小时"], [120, "2 小时"]].forEach(function (o) {
+          var xb = el("button", "btn small", o[1]); xb.type = "button"; xb.setAttribute("aria-label", "加练" + o[1]);
+          xb.addEventListener("click", function () {
+            xr.querySelectorAll("button").forEach(function (b) { b.disabled = true; }); msg("正在为加练选题（AI 约需十几秒）…", "ok");
+            request("POST", base() + "/extra", { minutes: o[0] }).then(function (r) { return load().then(function () { msg("已加练 " + o[1] + "：新增 " + r.added + " 道题，学生刷新练习页就能看到。", "ok"); }); },
+              function (er) { msg(er.message, "error"); xr.querySelectorAll("button").forEach(function (b) { b.disabled = false; }); });
+          });
+          xr.appendChild(xb); xr.appendChild(document.createTextNode(" "));
+        });
+        row.appendChild(xr);
+      }
       else if (past) row.appendChild(el("span", "p-note", "已过"));
       else { var clr = el("button", "btn", "不练"); clr.type = "button"; clr.setAttribute("aria-label", DAY[i] + " 这天不练"); clr.addEventListener("click", function () { s.value = ""; e.value = ""; }); row.appendChild(clr); }
       rows.push({ day: day.day, s: s, e: e, off: past || locked });

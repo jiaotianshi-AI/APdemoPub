@@ -2765,3 +2765,50 @@ test("每日练习：AI 选得太少时程序补满时间；候选清单随预�
   expect(d2.session.items.length).toBeGreaterThan(14 > Math.floor(w.minutes / 5) ? 0 : 14);
   await s.admin.dispose();
 });
+
+test("每日练习：当天做完后家长可加练 30/60/120 分钟——新题追加、学生只看到加练的题、旧题锁定、交卷后只评新题；做完才能再加；校验与权限", async ({ playwright, baseURL, request }) => {
+  const s = await practiceSetup(playwright, baseURL, request, { mcq: 20, frq: 0, est: 5 });
+  const w = s.planNow([s.m.bankId], 20);
+  const base = `/api/supervisor/practice/students/${s.stu.id}/extra`;
+  // 还没有练习 / 还没做完：不能加
+  expect((await s.sctx.post(base, { headers: H, data: { minutes: 30 } })).status()).toBe(409);
+  const d0 = await s.ready();
+  const n0 = d0.session.items.length;
+  expect((await s.sctx.post(base, { headers: H, data: { minutes: 30 } })).status()).toBe(409);     // 练习还没交
+  await s.tctx.put(`/api/student/practice/items/${d0.session.items[0].id}`, { headers: H, data: { answer: "A" } });
+  expect((await s.tctx.post("/api/student/practice/submit", { headers: H, data: {} })).status()).toBe(200);
+  for (let i = 0; i < 60; i++) { const f = await s.get(); if (f.session.grading === 0) break; await new Promise((r) => setTimeout(r, 200)); }
+  const firstItemId = d0.session.items[0].id;
+  // 校验 + 权限
+  expect((await s.sctx.post(base, { headers: H, data: { minutes: 45 } })).status()).toBe(422);
+  expect((await s.tctx.post(base, { headers: H, data: { minutes: 30 } })).status()).toBeGreaterThanOrEqual(403);
+  // 加练 30 分钟：约 6 道（每道 5 分钟）
+  const x = await s.sctx.post(base, { headers: H, data: { minutes: 30 } });
+  expect(x.status(), await x.text()).toBe(200);
+  const xj = await x.json();
+  expect(xj.added).toBeGreaterThanOrEqual(5); expect(xj.added).toBeLessThanOrEqual(7);
+  let d = await s.get();
+  expect(d.state).toBe("ready");
+  expect(d.session.items.length).toBe(xj.added);                                   // 学生只看到加练的题
+  expect(d.session.items.every((i) => i.extra)).toBe(true);
+  expect(d.session.items.map((i) => i.id)).not.toContain(firstItemId);
+  const ids = gdb.prepare("SELECT question_id FROM pr_items WHERE session_id = ?").all(d0.session.id).map((r) => r.question_id);
+  expect(new Set(ids).size).toBe(ids.length);                                      // 题不重复
+  expect(ids.length).toBe(n0 + xj.added);
+  expect((await s.tctx.put(`/api/student/practice/items/${firstItemId}`, { headers: H, data: { answer: "B" } })).status()).toBe(409);   // 旧题锁定
+  expect((await s.sctx.post(base, { headers: H, data: { minutes: 30 } })).status()).toBe(409);                                       // 加练还没交，不能再加
+  expect((await s.tctx.put(`/api/student/practice/items/${d.session.items[0].id}`, { headers: H, data: { answer: "C" } })).status()).toBe(200);
+  // 交卷：只评新题，旧题结果不变
+  const before = gdb.prepare("SELECT result FROM pr_items WHERE id = ?").get(firstItemId).result;
+  expect((await s.tctx.post("/api/student/practice/submit", { headers: H, data: {} })).status()).toBe(200);
+  for (let i = 0; i < 80; i++) { d = await s.get(); if (d.state === "submitted" && d.session.grading === 0) break; await new Promise((r) => setTimeout(r, 200)); }
+  expect(d.session.items.length).toBe(n0 + xj.added);                              // 交完后看到全部
+  expect(d.session.items.every((i) => i.result)).toBe(true);
+  expect(gdb.prepare("SELECT result FROM pr_items WHERE id = ?").get(firstItemId).result).toBe(before);
+  expect(gdb.prepare("SELECT COUNT(*) AS n FROM bq_attempts WHERE source = 'practice' AND student_id = ?").get(s.stu.id).n).toBe(2);   // 只有作答过的 2 道进作答记录
+  // 家长页：今天那天显示加练按钮和已加练分钟
+  const ov = await (await s.sctx.get(`/api/supervisor/practice/students/${s.stu.id}`)).json();
+  const today = [...ov.thisWeek.days, ...ov.nextWeek.days].find((x2) => x2.day === ov.today);
+  expect(today.session.extra).toBe(30);
+  await s.admin.dispose();
+});
