@@ -122,10 +122,23 @@ test("题库：新建（名称必填、不区分大小写不能重名、知识�
   const q2 = seedQuestion(b2.id);
   const stu = await makeUser("student", "bkst", "AP Biology");
   db.prepare("INSERT INTO bq_attempts (question_id, bank_id, student_id, student_name, source, score, max_score, seconds, answered_at) VALUES (?, ?, ?, ?, 'test', 3, 5, 60, ?)").run(q2.id, b2.id, stu.id, stu.username, new Date().toISOString());
+  // 有使用记录：不带 force 会被拦下并说明；带 force=1 才删，答题记录保留（题目显示为已删除）
+  const q3 = seedQuestion(b2.id);
   const d = await admin.delete(`/api/admin/bank/banks/${b2.id}`, { headers: H });
-  expect([d.status(), (await d.json()).error]).toEqual([409, "HAS_ATTEMPTS"]);
+  const dj = await d.json();
+  expect([d.status(), dj.error]).toEqual([409, "HAS_USE"]);
+  expect(dj.message).toContain("1 条学生答题记录");
   const dq = await admin.delete(`/api/admin/bank/questions/${q2.id}`, { headers: H });
-  expect([dq.status(), (await dq.json()).error]).toEqual([409, "HAS_ATTEMPTS"]); // 有答题记录的题也不能删
+  expect([dq.status(), (await dq.json()).error]).toEqual([409, "HAS_USE"]);
+  expect((await admin.delete(`/api/admin/bank/questions/${q2.id}?force=1`, { headers: H })).status()).toBe(200);   // 单题也能强制删
+  expect(db.prepare("SELECT question_id, bank_id FROM bq_attempts WHERE student_id = ?").get(stu.id)).toEqual({ question_id: null, bank_id: b2.id });
+  expect((await admin.delete(`/api/admin/bank/questions/${q3.id}`, { headers: H })).status()).toBe(200);          // 没用过的直接删
+  const q4 = seedQuestion(b2.id);
+  expect((await admin.delete(`/api/admin/bank/banks/${b2.id}`, { headers: H })).status()).toBe(409);
+  expect((await admin.delete(`/api/admin/bank/banks/${b2.id}?force=1`, { headers: H })).status()).toBe(200);
+  expect((await admin.get(`/api/admin/bank/banks/${b2.id}`)).status()).toBe(404);
+  expect(db.prepare("SELECT question_id, bank_id FROM bq_attempts WHERE student_id = ?").get(stu.id)).toEqual({ question_id: null, bank_id: null });   // 记录还在
+  expect(db.prepare("SELECT 1 FROM bq_questions WHERE id = ?").get(q4.id)).toBeUndefined();
 });
 
 /* ---------- 导入的输入检查 ---------- */

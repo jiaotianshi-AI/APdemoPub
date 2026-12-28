@@ -44,7 +44,7 @@
       state.banks.forEach(function (b) { var o = el("option", "", b.name + (b.subject ? "（" + b.subject + "）" : "")); o.value = String(b.id); sel.appendChild(o); });
       if (state.bank) sel.value = String(state.bank);
       sel.disabled = !state.banks.length;
-      $("edit-bank-btn").disabled = !state.bank;
+      $("edit-bank-btn").disabled = $("del-bank-btn").disabled = !state.bank;
       drawSummary();
       fillTagFilter();
     });
@@ -64,7 +64,7 @@
     sel.value = cur;
   }
 
-  $("bank-select").addEventListener("change", function () { state.bank = Number($("bank-select").value) || null; $("edit-bank-btn").disabled = !state.bank; drawSummary(); fillTagFilter(); refreshAll(); });
+  $("bank-select").addEventListener("change", function () { state.bank = Number($("bank-select").value) || null; $("edit-bank-btn").disabled = $("del-bank-btn").disabled = !state.bank; drawSummary(); fillTagFilter(); refreshAll(); });
 
   var bankMode = "new";
   function openBank(mode) {
@@ -80,6 +80,19 @@
   }
   $("new-bank-btn").addEventListener("click", function () { openBank("new"); });
   $("edit-bank-btn").addEventListener("click", function () { openBank("edit"); });
+  // 删除：先不带 force 试；有使用记录时服务器返回说明，你确认后再带 force 删除
+  function deleteWithForce(path, what, done) {
+    return api("DELETE", path).then(done, function (e) {
+      if (e.code !== "HAS_USE") throw e;
+      askConfirm(e.message, "仍然删除", function () { return api("DELETE", path + "?force=1").then(done); });
+    });
+  }
+  $("del-bank-btn").addEventListener("click", function () {
+    var b = curBank(); if (!b) return;
+    askConfirm("删除题库“" + b.name + "”及其中全部 " + (b.counts ? b.counts.total : "") + " 道题？删除后不能恢复。", "删除", function () {
+      return deleteWithForce("/api/admin/bank/banks/" + b.id, "题库", function () { state.bank = null; try { localStorage.removeItem("bankSel"); } catch (e) { /* 忽略 */ } return loadBanks().then(function () { refreshAll(); setMsg("q-summary", "已删除题库“" + b.name + "”。", true); }); });
+    });
+  });
   $("b-cancel").addEventListener("click", function () { $("bank-dialog").close(); });
   $("b-default").addEventListener("click", function () {
     var tags = state.defaults["AP Biology"] || [];
@@ -240,7 +253,7 @@
       act.appendChild(re);
     }
     var del = el("button", "btn danger small", "删除"); del.type = "button"; del.setAttribute("aria-label", "删除 #" + q.id);
-    del.addEventListener("click", function () { askConfirm("删除题目 #" + q.id + "？删除后不能恢复。", "删除", function () { return api("DELETE", "/api/admin/bank/questions/" + q.id).then(function () { loadBanks(state.bank).then(function () { loadQuestions(true); }); }); }); });
+    del.addEventListener("click", function () { askConfirm("删除题目 #" + q.id + "？删除后不能恢复。", "删除", function () { return deleteWithForce("/api/admin/bank/questions/" + q.id, "题目", function () { loadBanks(state.bank).then(function () { loadQuestions(true); }); }); }); });
     act.appendChild(del);
     li.appendChild(act);
     return li;

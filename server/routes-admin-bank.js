@@ -77,9 +77,27 @@ async function updateBank(req, res, ctx, id) {
   sendJson(res, 200, { bank: bankView(bankRow(id)) });
 }
 
-function deleteBank(res, ctx, id) {
+// 删除前统计这个题库（或这道题）被用在哪里。有使用记录时要带 force=1 才删：答题记录会保留（显示“已删除”），但已出过的测试和练习里这些题会消失
+function useCounts(where, arg) {
+  const n = (sql) => db.prepare(sql).get(arg).n;
+  return {
+    attempts: n(`SELECT COUNT(*) AS n FROM bq_attempts WHERE ${where.attempts}`),
+    tests: n(`SELECT COUNT(DISTINCT test_id) AS n FROM bq_test_items WHERE question_id IN (${where.qs})`),
+    practice: n(`SELECT COUNT(*) AS n FROM pr_items WHERE question_id IN (${where.qs})`)
+  };
+}
+function useMessage(what, c) {
+  const parts = [];
+  if (c.attempts) parts.push(`${c.attempts} 条学生答题记录（记录会保留，但题目显示为“已删除”）`);
+  if (c.tests) parts.push(`${c.tests} 次测试里用到了它（这些测试里的这些题会消失）`);
+  if (c.practice) parts.push(`${c.practice} 道每日练习题（过往练习里这些题会消失）`);
+  return `${what}已被使用：${parts.join('、')}。`;
+}
+function deleteBank(res, ctx, id, url) {
   const b = bankRow(id);
-  if (db.prepare('SELECT 1 FROM bq_attempts WHERE bank_id = ? LIMIT 1').get(id)) throw httpError(409, 'HAS_ATTEMPTS', '这个题库已经有学生答题记录，不能删除。可以把题目逐个停用。');
+  if (db.prepare("SELECT 1 FROM bq_jobs WHERE bank_id = ? AND status IN ('queued','extracting','organizing','analyzing')").get(id)) throw httpError(409, 'JOB_RUNNING', '这个题库还有导入或分析没有处理完，请等它完成后再删除。');
+  const uc = useCounts({ attempts: 'bank_id = ?', qs: 'SELECT id FROM bq_questions WHERE bank_id = ?' }, id);
+  if ((uc.attempts || uc.tests || uc.practice) && url.searchParams.get('force') !== '1') throw httpError(409, 'HAS_USE', useMessage('这个题库', uc) + '确定要删除吗？');
   const fileIds = new Set();
   for (const r of db.prepare('SELECT question_file_id, rubric_file_id FROM bq_questions WHERE bank_id = ?').all(id)) { fileIds.add(r.question_file_id); if (r.rubric_file_id) fileIds.add(r.rubric_file_id); }
   for (const r of db.prepare('SELECT file_id FROM bq_job_files WHERE job_id IN (SELECT id FROM bq_jobs WHERE bank_id = ?)').all(id)) fileIds.add(r.file_id);
@@ -327,9 +345,10 @@ async function mergeQuestions(req, res, ctx, bankId) {
   sendJson(res, 200, { question: bank.questionView(questionRow(main.id)) });
 }
 
-function deleteQuestion(res, ctx, id) {
+function deleteQuestion(res, ctx, id, url) {
   const q = questionRow(id);
-  if (db.prepare('SELECT 1 FROM bq_attempts WHERE question_id = ? LIMIT 1').get(id)) throw httpError(409, 'HAS_ATTEMPTS', '这道题已经有学生答题记录，不能删除。可以把它停用。');
+  const uc = useCounts({ attempts: 'question_id = ?', qs: '?' }, id);
+  if ((uc.attempts || uc.tests || uc.practice) && url.searchParams.get('force') !== '1') throw httpError(409, 'HAS_USE', useMessage('这道题', uc) + '确定要删除吗？（只想不再出这道题的话，可以停用它。）');
   const extra = db.prepare('SELECT file_id FROM bq_question_files WHERE question_id = ?').all(id).map((x) => x.file_id);
   db.prepare('DELETE FROM bq_questions WHERE id = ?').run(id);
   files.deleteIfUnreferenced([q.question_file_id, q.rubric_file_id, ...extra].filter(Boolean));
@@ -595,7 +614,7 @@ module.exports = async function adminBankApi(req, res, pathname, ctx) {
   if (m) {
     if (M === 'GET') return sendJson(res, 200, { bank: bankView(bankRow(Number(m[1]))) });
     if (M === 'PATCH') return updateBank(req, res, ctx, Number(m[1]));
-    if (M === 'DELETE') return deleteBank(res, ctx, Number(m[1]));
+    if (M === 'DELETE') return deleteBank(res, ctx, Number(m[1]), url);
   }
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/(import|questions|job)$/.exec(pathname);
   if (m) {
@@ -620,7 +639,7 @@ module.exports = async function adminBankApi(req, res, pathname, ctx) {
   if (m) {
     const id = Number(m[1]);
     if (!m[2] && M === 'PATCH') return updateQuestion(req, res, ctx, id);
-    if (!m[2] && M === 'DELETE') return deleteQuestion(res, ctx, id);
+    if (!m[2] && M === 'DELETE') return deleteQuestion(res, ctx, id, url);
     if (m[2] === 'reanalyze' && M === 'POST') return reanalyzeQuestion(res, ctx, id);
     if (m[2] === 'rubric' && M === 'POST') return setRubric(req, res, ctx, id);
   }

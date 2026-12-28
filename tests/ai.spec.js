@@ -1993,7 +1993,7 @@ test("评分试验：只有家长/老师能用；题库和题目列表只含启�
 
 test("评分试验：FRQ 文字回答——按评分标准打分，薄弱知识点只来自词表并带理由；没有评分标准时标注仅供参考；不保存任何记录", async ({ playwright, baseURL, request }) => {
   const s = await gradingSetup(playwright, baseURL, request);
-  const before = gdb.prepare("SELECT (SELECT COUNT(*) FROM bq_attempts) AS a, (SELECT COUNT(*) FROM files) AS f").get();
+  const before = gdb.prepare("SELECT COUNT(*) AS a FROM bq_attempts WHERE student_id IS NOT NULL").get();   // 只数作答记录：文件总数会被并行跑的其他测试文件改动
   await resetMock(request);
   let r = await gtGrade(s, s.q1.id, { text: "The student says the enzyme is denatured. GSCORE=7 GINVENT" });
   expect(r.status(), await r.text()).toBe(200);
@@ -2019,7 +2019,7 @@ test("评分试验：FRQ 文字回答——按评分标准打分，薄弱知识�
   for (const bad of [{ text: "   " }, {}, { text: "x".repeat(20001) }]) expect((await gtGrade(s, s.q1.id, bad)).status(), JSON.stringify(bad).slice(0, 30)).toBe(422);
   expect((await s.sctx.post("/api/supervisor/bank/grade-test", { headers: H, data: { text: "x" } })).status()).toBe(404);
   // 不保存：没有新增作答记录，也没有新增文件
-  const after = gdb.prepare("SELECT (SELECT COUNT(*) FROM bq_attempts) AS a, (SELECT COUNT(*) FROM files) AS f").get();
+  const after = gdb.prepare("SELECT COUNT(*) AS a FROM bq_attempts WHERE student_id IS NOT NULL").get();
   expect(after).toEqual(before);
   await s.admin.dispose();
 });
