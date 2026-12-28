@@ -2617,3 +2617,23 @@ test("题库导入：AI 没认出来的选择题文件（如 2024-MC-按题组/M
   expect(job.unmatched.join("|")).toContain("SampleResponses-Q01");
   await admin.dispose();
 });
+
+test("题库导入：AI 没认出来的 FRQ 文件（FRQ-Q01.pdf）也由程序兜底建题，同年的 SG-Q01 配成评分标准", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const b = await bankWith(admin);
+  await importZip(admin, b.id, makeZip([
+    { name: "BADORGANIZE/2023-FRQ/FRQ-Q01.pdf", data: textPdf("BADORGANIZE frq one") },
+    { name: "BADORGANIZE/2023-评分标准/SG-Q01.pdf", data: textPdf("BADORGANIZE rubric one") },
+    { name: "BADORGANIZE/2024-FRQ/FRQ-Q02.pdf", data: textPdf("BADORGANIZE frq two") }
+  ]));
+  const job = await waitJob(admin, b.id);
+  expect(job.status, job.message).toBe("done");
+  const qs = await bankQs(admin, b.id);
+  expect(qs.map((q) => [q.year, q.number, q.type]).sort()).toEqual([[2023, "1", "frq"], [2024, "2", "frq"]]);
+  expect(!!qs.find((q) => q.year === 2023).rubricFileId).toBe(true);
+  expect(!!qs.find((q) => q.year === 2024).rubricFileId).toBe(false);
+  expect(job.unmatched || []).toEqual([]);
+  await admin.dispose();
+});

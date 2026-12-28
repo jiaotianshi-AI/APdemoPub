@@ -292,8 +292,19 @@ async function organizeJob(job) {
         if (used.has(i)) continue;
         const f = chunk[i], base = f.name.split('/').pop().replace(/\.pdf$/i, '');
         const m = /^(?:MC|MCQ)[-_ ]?Q?(\d{1,3})(?:\s*[-–_]\s*Q?(\d{1,3}))?$/i.exec(base);
-        if (!m || !/\.pdf$/i.test(f.name)) continue;
+        const fm = /^FRQ[-_ ]?Q?0*(\d{1,2})$/i.exec(base);
+        if (!(m || fm) || !/\.pdf$/i.test(f.name)) continue;
         const ym = /(?:^|[^0-9])((?:19|20)\d\d)(?!\d)/.exec(f.name);
+        if (fm) {   // FRQ：同年份文件夹里名字是 SG-Q数字 / 评分标准 的文件就是它的评分标准（没有就不配）
+          const y = ym ? ym[1] : null, num = Number(fm[1]);
+          const ri = chunk.findIndex((x, k) => k !== i && !used.has(k) && y && x.name.includes(y) && new RegExp('(?:^|/)(?:SG|scoring)[-_ ]?Q?0*' + num + '\\.pdf$', 'i').test(x.name));
+          const rb = ri >= 0 ? chunk[ri] : null;
+          if (rb) { used.add(ri); setRole.run('rubric', null, rb.id); }
+          if (rb) setRole.run('rubric', null, rb.id);
+          used.add(i); setRole.run('question', null, f.id);
+          mkQ.run(job.bank_id, job.id, ym ? Number(ym[1]) : null, String(num), 'frq', f.file_id, rb ? rb.file_id : null, base.slice(0, 200), now(), now());
+          continue;
+        }
         const a = Number(m[1]), b = m[2] ? Number(m[2]) : null;
         const number = b && b > a && b - a < 30 ? `${a}-${b}` : String(a);
         used.add(i);
