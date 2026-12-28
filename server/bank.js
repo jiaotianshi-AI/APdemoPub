@@ -287,6 +287,19 @@ async function organizeJob(job) {
         setRole.run('key', Number.isInteger(k.year) && k.year >= 1990 ? k.year : 0, chunk[k.file_index].id);
         db.prepare('UPDATE bq_job_files SET key_for = ? WHERE id = ?').run(['mcq', 'frq', 'both'].includes(k.for_type) ? k.for_type : 'mcq', chunk[k.file_index].id);
       }
+      // 兜底：AI 没认出来、但文件名明确是选择题（如 2024-MC-…/MC-Q04-Q08.pdf）的，由程序直接建题，不再丢进“没配上”
+      for (let i = 0; i < chunk.length; i++) {
+        if (used.has(i)) continue;
+        const f = chunk[i], base = f.name.split('/').pop().replace(/\.pdf$/i, '');
+        const m = /^(?:MC|MCQ)[-_ ]?Q?(\d{1,3})(?:\s*[-–_]\s*Q?(\d{1,3}))?$/i.exec(base);
+        if (!m || !/\.pdf$/i.test(f.name)) continue;
+        const ym = /(?:^|[^0-9])((?:19|20)\d\d)(?!\d)/.exec(f.name);
+        const a = Number(m[1]), b = m[2] ? Number(m[2]) : null;
+        const number = b && b > a && b - a < 30 ? `${a}-${b}` : String(a);
+        used.add(i);
+        setRole.run('question', null, f.id);
+        mkQ.run(job.bank_id, job.id, ym ? Number(ym[1]) : null, number, 'mcq', f.file_id, null, base.slice(0, 200), now(), now());
+      }
       for (let i = 0; i < chunk.length; i++) if (!used.has(i)) setRole.run('unmatched', null, chunk[i].id);
     }
   } catch (e) {

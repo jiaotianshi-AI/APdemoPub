@@ -2598,3 +2598,22 @@ test("题库：一个 PDF 里有两道独立的选择题 → 导入分析时程�
   expect((await (await playwright.request.newContext({ baseURL, storageState: ANON })).post(`/api/admin/bank/banks/${b.id}/redetect-parts`, { headers: H })).status()).toBe(401);
   await admin.dispose();
 });
+
+test("题库导入：AI 没认出来的选择题文件（如 2024-MC-按题组/MC-Q04-Q08.pdf）由程序按文件名兜底建题，不再丢进“没配上”", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const b = await bankWith(admin);
+  await importZip(admin, b.id, makeZip([   // BADORGANIZE：模拟 AI 一个都没认出来
+    { name: "BADORGANIZE/2024-MC-按题组/MC-Q04-Q08.pdf", data: textPdf("BADORGANIZE 4. a (A) x") },
+    { name: "BADORGANIZE/2024-MC-按题组/MC-Q09.pdf", data: textPdf("BADORGANIZE 9. b (A) x") },
+    { name: "BADORGANIZE/2024-SampleResponses/SampleResponses-Q01.pdf", data: textPdf("BADORGANIZE other") }
+  ]));
+  const job = await waitJob(admin, b.id);
+  expect(job.status, job.message).toBe("done");
+  const qs = await bankQs(admin, b.id);
+  expect(qs.map((q) => [q.year, q.number, q.type]).sort()).toEqual([[2024, "4-8", "mcq"], [2024, "9", "mcq"]].sort());
+  expect(qs.find((q) => q.number === "4-8").partCount).toBe(5);
+  expect(job.unmatched.join("|")).toContain("SampleResponses-Q01");
+  await admin.dispose();
+});
