@@ -81,7 +81,7 @@ function programPick(list, budget) {
 
 const PICK_SCHEMA = { type: 'object', properties: { ids: { type: 'array', items: { type: 'integer' } }, reason: { type: 'string' } }, required: ['ids', 'reason'], additionalProperties: false };
 const PICK_SYSTEM = (subject) => `You plan today's ${subject || 'AP'} practice session for one student. You get a time budget in minutes and a shortlist of unused questions: id | type | estimated minutes | tags | weakness match (higher = the student is weaker there).
-Choose a subset of the shortlist so that the sum of estimated minutes is at most the budget and close to it (at least 80% of it when the shortlist allows). Prefer questions with a high weakness match, but keep some variety of topics. Mix multiple-choice and free-response sensibly (roughly 45% of the time on multiple choice, the rest on free response) unless the student's data says otherwise. Put multiple-choice first, then free-response, easier before harder.
+The budget is the whole time the student has, so USE it: choose a subset whose estimated minutes add up to between 85% and 100% of the budget (never above 100%). Add up the minutes as you go and keep adding questions until you reach at least 85% of the budget; stopping early with a short session is a mistake. The shortlist always holds enough questions to fill the budget unless it says otherwise. Prefer questions with a high weakness match, but keep some variety of topics. Mix multiple-choice and free-response sensibly (roughly 45% of the time on multiple choice, the rest on free response) unless the student's data says otherwise. Put multiple-choice first, then free-response, easier before harder.
 Return "ids" (chosen ids in the order to do them, only ids from the shortlist, no repeats) and "reason": 1-2 English sentences saying how the set fits the student's weak points and the time. Reply in JSON.`;
 
 // 前几次提交的练习里完全没作答的题（顺延）：按练习日期从早到晚，只留还在候选池里的
@@ -111,7 +111,9 @@ async function pickRest(all, budget) {
   let items = programPick(all, budget), by = 'program', reason = 'Picked by the program from unused questions, weak points first.';
   const cfg = daily.aiConfig();
   if (cfg) {
-    const short = all.filter((c) => c.v.type === 'mcq').slice(0, 14).concat(all.filter((c) => c.v.type === 'frq').slice(0, 8));
+    // 候选清单的长度跟着时间预算走（每种题型累计估时至少是预算的 1.5 倍），否则预算大时 AI 根本没有足够的题可选
+    const cap = (type, min) => { const arr = all.filter((c) => c.v.type === type); let sum = 0, n = 0; while (n < arr.length && (n < min || sum < budget * 1.5)) { sum += estOf(arr[n].v); n++; } return arr.slice(0, n); };
+    const short = cap('mcq', 14).concat(cap('frq', 8));
     try {
       const lines = short.map((c) => `${c.v.id} | ${c.v.type} | ${estOf(c.v)} | ${c.v.tags.join('; ') || '-'} | ${c.hit.toFixed(1)}`).join('\n');
       const bn = db.prepare('SELECT name, subject FROM bq_banks WHERE id = ?').get(short[0].v.bankId) || {};
@@ -119,7 +121,17 @@ async function pickRest(all, budget) {
       const ids = (Array.isArray(r.json && r.json.ids) ? r.json.ids : []).filter((x, i, a) => Number.isInteger(x) && a.indexOf(x) === i);
       const chosen = ids.map((id) => short.find((c) => c.v.id === id)).filter(Boolean);
       const total = chosen.reduce((n, c) => n + estOf(c.v), 0);
-      if (chosen.length && total <= budget * 1.1) { items = chosen; by = 'ai'; reason = String(r.json.reason || '').slice(0, 600) || 'Picked by AI.'; }
+      if (chosen.length && total <= budget * 1.1) {
+        items = chosen; by = 'ai'; reason = String(r.json.reason || '').slice(0, 600) || 'Picked by AI.';
+        // AI 常常选少：不到预算的 85% 时，用程序从剩下的候选里补满（AI 的选择和理由保留）
+        if (total < budget * 0.85) {
+          const left = all.filter((c) => !chosen.includes(c));
+          const more = programPick(left, budget - total).filter((c) => total + estOf(c.v) <= budget * 1.05);
+          let add = 0; const extra = [];
+          for (const c of more) { if (total + add + estOf(c.v) <= budget * 1.05) { extra.push(c); add += estOf(c.v); } }
+          if (extra.length) { items = chosen.concat(extra); by = 'ai'; reason = (reason + ` The program added ${extra.length} more question(s) to fill the available time.`).slice(0, 700); }
+        }
+      }
     } catch (e) { /* AI 失败：用程序选的 */ }
   }
   return { items: items.map((c) => c.v), by, reason };

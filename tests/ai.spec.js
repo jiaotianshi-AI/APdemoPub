@@ -2746,3 +2746,22 @@ test("页面：对话导入——上传 zip、看到识别清单、直接改表�
   await expect(page.locator("#c-merge")).toBeDisabled();
   await admin.dispose();
 });
+
+test("每日练习：AI 选得太少时程序补满时间；候选清单随预算变长（预算大也有足够的题可选）", async ({ playwright, baseURL, request }) => {
+  const s = await practiceSetup(playwright, baseURL, request, { mcq: 30, frq: 0, est: 5 });
+  const w = s.planNow([s.m.bankId], 100);
+  // AI 只选一道（PICKLOW）：程序补到预算的 85%–105%
+  s.m.questions.forEach((q) => gdb.prepare("UPDATE bq_questions SET tags = ? WHERE id = ?").run(JSON.stringify(["1.1 PICKLOW"]), q.id));
+  const d = await s.ready();
+  const minutes = d.session.items.length * 5;
+  expect(d.session.pickedBy).toBe("ai");
+  expect(minutes).toBeGreaterThanOrEqual(Math.min(w.minutes, 150) * 0.85 - 5);
+  expect(minutes).toBeLessThanOrEqual(w.minutes * 1.05);
+  expect(d.session.reason).toContain("added");
+  // 预算大：候选清单超过原来的 14 道上限
+  gdb.prepare("DELETE FROM pr_sessions WHERE student_id = ?").run(s.stu.id);
+  s.m.questions.forEach((q) => gdb.prepare("UPDATE bq_questions SET tags = '[]' WHERE id = ?").run(q.id));
+  const d2 = await s.ready();
+  expect(d2.session.items.length).toBeGreaterThan(14 > Math.floor(w.minutes / 5) ? 0 : 14);
+  await s.admin.dispose();
+});

@@ -97,6 +97,7 @@ function practiceJson(allText) {
     const budget = Number((/<budget_minutes>(\d+)<\/budget_minutes>/.exec(allText) || [, "30"])[1]);
     const rows = (/<shortlist>\n([\s\S]*?)\n<\/shortlist>/.exec(allText) || [, ""])[1].split("\n").map((l) => l.split(" | "));
     if (allText.includes("PICKBAD")) return JSON.stringify({ ids: [999999], reason: "bad" });
+    if (allText.includes("PICKLOW")) return JSON.stringify({ ids: [Number(rows[0][0])], reason: "Mock: picks only one question." });
     const ids = []; let used = 0;
     for (const r of rows) { const m = Number(r[2]); if (used + m <= budget) { ids.push(Number(r[0])); used += m; } }
     return JSON.stringify({ ids, reason: `Mock pick: ${ids.length} questions, ${used} of ${budget} minutes.` });
