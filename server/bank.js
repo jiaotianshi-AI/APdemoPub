@@ -81,8 +81,8 @@ function questionView(r) {
 /* ---------- 导入任务 ---------- */
 const zipPathFor = (jobId) => path.join(config.uploadDir, `import-${jobId}.zip`);
 
-function createJob(bankId, tmpZipPath, sourceName, actor) {
-  const id = Number(db.prepare('INSERT INTO bq_jobs (bank_id, created_by, source_name, status, created_at) VALUES (?, ?, ?, ?, ?)').run(bankId, actor, String(sourceName).slice(0, 200), 'queued', now()).lastInsertRowid);
+function createJob(bankId, tmpZipPath, sourceName, actor, draft) {
+  const id = Number(db.prepare('INSERT INTO bq_jobs (bank_id, created_by, source_name, status, draft, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(bankId, actor, String(sourceName).slice(0, 200), 'queued', draft ? 1 : 0, now()).lastInsertRowid);
   fs.renameSync(tmpZipPath, zipPathFor(id));
   audit(actor, 'bank_import', String(bankId), `job #${id}`);
   kick();
@@ -246,6 +246,12 @@ async function organizeJob(job) {
   const mkQ = db.prepare(`INSERT INTO bq_questions (bank_id, job_id, year, number, qtype, question_file_id, rubric_file_id, source_name, status, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`);
   const setRole = db.prepare('UPDATE bq_job_files SET role = ?, year = ? WHERE id = ?');
+  const draft = !!job.draft;
+  // 建题：普通导入直接建题；对话导入只记一条“草稿条目”，等管理员确认后再合并入库
+  const emit = (f, rubricRow, year, number, qtype, src) => {
+    if (draft) db.prepare('INSERT INTO bq_draft_items (job_id, qfile, rfile, year, number, qtype, src) VALUES (?, ?, ?, ?, ?, ?, ?)').run(job.id, f.id, rubricRow ? rubricRow.id : null, year, number, qtype, src);
+    else mkQ.run(job.bank_id, job.id, year, number, qtype, f.file_id, rubricRow ? rubricRow.file_id : null, f.name.split('/').pop().slice(0, 200), now(), now());
+  };
   try {
     for (let start = 0; start < rows.length; start += ORGANIZE_CHUNK) {
       const chunk = rows.slice(start, start + ORGANIZE_CHUNK);
@@ -279,7 +285,7 @@ async function organizeJob(job) {
         let number = typeof q.number === 'string' ? q.number.trim().slice(0, 20) : '';
         const rg = rangeFromName(f.name);
         if (rg && q.type !== 'frq' && !/\d\s*[-–]\s*\d/.test(number)) number = `${rg.a}-${rg.b}`;
-        mkQ.run(job.bank_id, job.id, year, number, q.type === 'mcq' ? 'mcq' : 'frq', f.file_id, rubric ? rubric.file_id : null, f.name.split('/').pop().slice(0, 200), now(), now());
+        emit(f, rubric, year, number, q.type === 'mcq' ? 'mcq' : 'frq', 'ai');
       }
       for (const k of Array.isArray(res.answer_keys) ? res.answer_keys : []) {
         if (!k || !ok(k.file_index)) continue;
@@ -302,19 +308,24 @@ async function organizeJob(job) {
           if (rb) { used.add(ri); setRole.run('rubric', null, rb.id); }
           if (rb) setRole.run('rubric', null, rb.id);
           used.add(i); setRole.run('question', null, f.id);
-          mkQ.run(job.bank_id, job.id, ym ? Number(ym[1]) : null, String(num), 'frq', f.file_id, rb ? rb.file_id : null, base.slice(0, 200), now(), now());
+          emit(f, rb, ym ? Number(ym[1]) : null, String(num), 'frq', 'program');
           continue;
         }
         const a = Number(m[1]), b = m[2] ? Number(m[2]) : null;
         const number = b && b > a && b - a < 30 ? `${a}-${b}` : String(a);
         used.add(i);
         setRole.run('question', null, f.id);
-        mkQ.run(job.bank_id, job.id, ym ? Number(ym[1]) : null, number, 'mcq', f.file_id, null, base.slice(0, 200), now(), now());
+        emit(f, null, ym ? Number(ym[1]) : null, number, 'mcq', 'program');
       }
       for (let i = 0; i < chunk.length; i++) if (!used.has(i)) setRole.run('unmatched', null, chunk[i].id);
     }
   } catch (e) {
     return failJob(job, e instanceof ai.AiError ? e.message : 'AI 整理文件时出错了，请稍后重试。');
+  }
+  if (draft) {
+    const k = db.prepare('SELECT COUNT(*) AS n FROM bq_draft_items WHERE job_id = ?').get(job.id).n;
+    db.prepare("UPDATE bq_jobs SET status = 'done', draft_state = 'review', message = TRIM(message || ' ' || ?), finished_at = ? WHERE id = ?").run(`AI 初步识别出 ${k} 道题，请在对话里检查。`, now(), job.id);
+    return;
   }
   const n = db.prepare('SELECT COUNT(*) AS n FROM bq_questions WHERE job_id = ?').get(job.id).n;
   if (!n) return failJob(job, 'AI 没有从这些文件里识别出题目。请检查文件名和内容，或改为单题上传。');
@@ -542,4 +553,4 @@ function reanalyze(id) {
   kick();
 }
 
-module.exports = { countOptionSets, detectParts, rangeFromName, parseAnswerKey, computeFlags, splitAnswers, extraFiles, AP_BIO_TAGS, cleanTagList, matchTags, parseArr, questionView, createJob, addSingle, reanalyze, resume, kick, zipPathFor, naturalSort, stop() { stopped = true; } };
+module.exports = { countOptionSets, snippetOf, withRetry, detectParts, rangeFromName, parseAnswerKey, computeFlags, splitAnswers, extraFiles, AP_BIO_TAGS, cleanTagList, matchTags, parseArr, questionView, createJob, addSingle, reanalyze, resume, kick, zipPathFor, naturalSort, stop() { stopped = true; } };

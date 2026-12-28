@@ -73,3 +73,20 @@ dialog textarea { padding: 10px 12px; border: 1px solid #94a3b8; border-radius: 
 .an-det summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 600; }
 .link-btn { background: none; border: 0; padding: 0; color: var(--c-primary-dark); text-decoration: underline; font: inherit; text-align: left; cursor: pointer; min-height: 32px; }
 .an-sec .log-table td, .an-det .log-table td { white-space: normal; }
+
+/* ---------- 对话导入 ---------- */
+.c-open { margin: 8px 0; }
+.c-scroll { overflow-x: auto; }
+.c-table { width: 100%; border-collapse: collapse; min-width: 760px; }
+.c-table th, .c-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--c-border); vertical-align: middle; }
+.c-table input[type="number"], .c-table input[type="text"], .c-table select { min-height: 44px; max-width: 160px; }
+.c-table input[type="checkbox"] { width: 24px; height: 24px; }
+.c-skipped { opacity: 0.55; }
+.c-src { font-size: 0.85em; }
+.c-free { list-style: none; padding: 0; margin: 0; }
+.c-free-row { padding: 6px 0; border-bottom: 1px solid var(--c-border); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.c-free-row input, .c-free-row select { min-height: 44px; max-width: 140px; }
+.c-log { max-height: 320px; overflow-y: auto; border: 1px solid var(--c-border); border-radius: 12px; padding: 8px 12px; margin-bottom: 8px; white-space: pre-wrap; }
+.c-msg { margin: 6px 0; }
+.c-ai { background: var(--c-primary-soft); border-radius: 8px; padding: 6px 8px; }
+#c-text { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; }

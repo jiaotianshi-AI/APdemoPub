@@ -2637,3 +2637,112 @@ test("题库导入：AI 没认出来的 FRQ 文件（FRQ-Q01.pdf）也由程序�
   expect(job.unmatched || []).toEqual([]);
   await admin.dispose();
 });
+
+test("对话导入：zip → AI 初步识别成草稿（不动题库）→ 对话矫正 + 表格直接改 → 合并入库；丢弃草稿；权限", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const b = await bankWith(admin);
+  const up = await admin.post(`/api/admin/bank/banks/${b.id}/drafts`, { headers: { ...H, "Content-Type": "application/zip", "X-File-Name": encodeURIComponent("t.zip") }, data: makeZip([
+    { name: "2021_Q1.pdf", data: textPdf("frq one 1. blah blah blah") },
+    { name: "2021_Q1_scoring.pdf", data: textPdf("rubric one blah blah blah") },
+    { name: "2021_MCQ_07.pdf", data: textPdf("7. mcq (A) a (B) b (C) c (D) d") },
+    { name: "2021/scan-58.pdf", data: textPdf("58. a (A) x (B) y 59. b (A) x (B) y") },
+    { name: "2021/scan-09.pdf", data: textPdf("9. other blah blah blah blah") }
+  ]) });
+  expect(up.status(), await up.text()).toBe(202);
+  const id = (await up.json()).draft.id;
+  let d;
+  for (let i = 0; i < 100; i++) { d = (await (await admin.get(`/api/admin/bank/drafts/${id}`)).json()).draft; if (d.state === "review" || d.state === "error") break; await new Promise((r) => setTimeout(r, 150)); }
+  expect(d.state).toBe("review");
+  expect((await bankQs(admin, b.id)).length).toBe(0);                                 // 草稿阶段不动题库
+  expect((await (await admin.get(`/api/admin/bank/banks/${b.id}/job`)).json()).job).toBeNull();   // 也不算一次普通导入
+  expect(d.items.map((i) => i.file.split("/").pop()).sort()).toEqual(["2021_MCQ_07.pdf", "2021_Q1.pdf"]);
+  const free = d.files.filter((f) => /scan-58|scan-09/.test(f.name));
+  expect(free.length).toBe(2);
+  // 对话：把 MC-Q58 加成 58-59 的选择题；FRQ-Q09 加成 FRQ 第 9 题（2021）
+  const f58 = free.find((f) => /scan-58/.test(f.name)), f9 = free.find((f) => /scan-09/.test(f.name));
+  const acts = JSON.stringify([{ op: "add_item", file: f58.id, year: 2021, number: "58-59", type: "mcq" }, { op: "add_item", file: f9.id, year: 2021, number: "9", type: "frq" }, { op: "remove_item", item: 99999 }]);
+  const c = await admin.post(`/api/admin/bank/drafts/${id}/chat`, { headers: H, data: { text: `scan-58.pdf 里是 58 和 59 两题 ACTIONS:${acts}` } });
+  expect(c.status(), await c.text()).toBe(200);
+  const cj = await c.json();
+  expect(cj.reply).toContain("已修改");
+  expect(cj.reply).toContain("没能执行");                                              // 不存在的项被拒绝，其他照常执行
+  d = cj.draft;
+  const i58 = d.items.find((i) => /scan-58/.test(i.file));
+  expect([i58.year, i58.number, i58.type, i58.parts, i58.src]).toEqual([2021, "58-59", "mcq", 2, "chat"]);
+  expect(d.msgs.map((m) => m.who)).toEqual(["admin", "ai"]);
+  // 表格直接改 + 跳过一项
+  const i9 = d.items.find((i) => /scan-09/.test(i.file));
+  const p = await admin.patch(`/api/admin/bank/drafts/${id}/items/${i9.id}`, { headers: H, data: { number: "10", skip: true } });
+  expect(p.status()).toBe(200);
+  const bad = await admin.patch(`/api/admin/bank/drafts/${id}/items/${i9.id}`, { headers: H, data: { type: "xx" } });
+  expect(bad.status()).toBe(422);
+  // 合并：跳过的不入库
+  const mg = await admin.post(`/api/admin/bank/drafts/${id}/merge`, { headers: H });
+  expect(mg.status(), await mg.text()).toBe(200);
+  expect((await mg.json()).merged).toBe(3);
+  for (let i = 0; i < 100; i++) { const j = (await (await admin.get(`/api/admin/bank/drafts/${id}`)).json()).draft; if (j.state === "merged" && (await bankQs(admin, b.id)).every((q) => q.status === "done")) break; await new Promise((r) => setTimeout(r, 150)); }
+  const qs = await bankQs(admin, b.id);
+  expect(qs.map((q) => [q.year, q.number].join(":")).sort()).toEqual(["2021:1", "2021:58-59", "2021:7"]);
+  expect(qs.find((q) => q.number === "58-59").partCount).toBe(2);
+  expect((await admin.post(`/api/admin/bank/drafts/${id}/merge`, { headers: H })).status()).toBe(409);   // 不能重复合并
+  // 丢弃：新草稿
+  const up2 = await admin.post(`/api/admin/bank/banks/${b.id}/drafts`, { headers: { ...H, "Content-Type": "application/zip", "X-File-Name": "t2.zip" }, data: makeZip([{ name: "2021_Q2.pdf", data: textPdf("frq two blah blah blah blah") }]) });
+  const id2 = (await up2.json()).draft.id;
+  for (let i = 0; i < 100; i++) { const j = (await (await admin.get(`/api/admin/bank/drafts/${id2}`)).json()).draft; if (j.state === "review") break; await new Promise((r) => setTimeout(r, 150)); }
+  expect((await admin.delete(`/api/admin/bank/drafts/${id2}`, { headers: H })).status()).toBe(200);
+  expect((await admin.get(`/api/admin/bank/drafts/${id2}`)).status()).toBe(404);
+  expect((await admin.delete(`/api/admin/bank/drafts/${id}`, { headers: H })).status()).toBe(409);       // 已合并的不能丢弃
+  const anon = await playwright.request.newContext({ baseURL });
+  expect((await anon.get(`/api/admin/bank/drafts/${id}`)).status()).toBeGreaterThanOrEqual(401);
+  await admin.dispose();
+});
+
+test("页面：对话导入——上传 zip、看到识别清单、直接改表格、对话让 AI 处理没配上的文件、合并入库；无障碍、窄屏", async ({ page, playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const b = await bankWith(admin);
+  const res = await page.request.post("/api/login", { headers: H, data: { username: "e2e_admin", password: PASSWORD } });
+  expect(res.status()).toBe(200);
+  await page.goto("/admin/bank");
+  await page.selectOption("#bank-select", String(b.id));
+  await page.click('.tab[data-tab="chat"]');
+  await expect(page.locator("#c-start")).toBeDisabled();
+  await page.setInputFiles("#c-zip", { name: "t.zip", mimeType: "application/zip", buffer: makeZip([
+    { name: "2021_Q1.pdf", data: textPdf("frq one 1. blah blah blah") },
+    { name: "2021_MCQ_07.pdf", data: textPdf("7. mcq (A) a (B) b (C) c (D) d") },
+    { name: "2021/scan-58.pdf", data: textPdf("58. a (A) x (B) y 59. b (A) x (B) y") }
+  ]) });
+  await page.click("#c-start");
+  await expect(page.locator("#c-items tbody tr")).toHaveCount(2, { timeout: 20000 });
+  await expect(page.locator("#c-free li")).toContainText("scan-58.pdf");
+  await expect(page.locator("#c-merge")).toBeEnabled();
+  // 直接改表格：第 1 题改年度
+  const row = page.locator("#c-items tbody tr").filter({ hasText: "2021_Q1.pdf" });
+  await row.locator('input[type="number"]').fill("2022");
+  await row.locator('input[type="number"]').blur();
+  await expect(page.locator("#c-items tbody tr").filter({ hasText: "2021_Q1.pdf" }).locator('input[type="number"]')).toHaveValue("2022");
+  // 对话（模拟 AI 按文字里的 ACTIONS 执行）：先拿 scan-58 的编号
+  const draftId = Number((await (await page.request.get(`/api/admin/bank/banks/${b.id}/drafts`)).json()).drafts[0].id);
+  const d0 = (await (await page.request.get(`/api/admin/bank/drafts/${draftId}`)).json()).draft;
+  const fid = d0.files.find((f) => /scan-58/.test(f.name)).id;
+  await page.fill("#c-text", `scan-58.pdf 里是 58 和 59 两题 ACTIONS:${JSON.stringify([{ op: "add_item", file: fid, year: 2021, number: "58-59", type: "mcq" }])}`);
+  await page.click("#c-send");
+  await expect(page.locator("#c-log")).toContainText("已修改", { timeout: 20000 });
+  await expect(page.locator("#c-items tbody tr")).toHaveCount(3);
+  await expect(page.locator("#c-items tbody tr").filter({ hasText: "scan-58.pdf" })).toContainText("对话");
+  await expect(page.locator("#c-free")).toContainText("没有了");
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.filter((v) => ["serious", "critical"].includes(v.impact))).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  // 合并
+  page.once("dialog", (dlg) => dlg.accept());
+  await page.click("#c-merge");
+  await expect(page.locator("#c-merge-msg")).toContainText("已合并 3 道题");
+  await expect(page.locator("#c-merge")).toBeDisabled();
+  await admin.dispose();
+});

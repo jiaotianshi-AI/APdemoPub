@@ -53,6 +53,16 @@ function analysisJson(allText) {
   return JSON.stringify({ summary: `模拟分析：共 ${rows.length} 个知识点。`, strengths: rows.length > 2 ? [rows[rows.length - 1][0] + " 掌握得不错"] : [], weaknesses: weak, next_steps: "模拟建议：每天一题继续。" });
 }
 
+// 对话导入（<administrator_message>）：消息里写 ACTIONS:[...] 就原样执行这些操作（缺的字段补默认值）；写 ASK 就只回复一句话不改东西
+function bankChatJson(allText) {
+  const msg = (/<administrator_message>\n([\s\S]*?)\n<\/administrator_message>/.exec(allText) || [, ""])[1];
+  const m = /ACTIONS:(\[[\s\S]*\])/.exec(msg);
+  let actions = [];
+  try { actions = m ? JSON.parse(m[1]) : []; } catch (e) { actions = []; }
+  actions = actions.map((a) => Object.assign({ op: "set_item", item: 0, file: 0, rubric_file: 0, year: 0, number: "", type: "", for_type: "" }, a));
+  return JSON.stringify({ reply: m ? "好的，已按你说的处理。" : "我没看明白，能说具体一点吗？", actions });
+}
+
 // 题库导入：1) 整理 zip 里的文件（<zip_files>）：按文件名约定配对。
 //   2019_Q1.pdf = FRQ 第 1 题；2019_Q1_scoring.pdf = 它的评分标准；2019_MCQ_07.pdf = 选择题第 7 题；2019_mcq_answers.pdf = 2019 年答案表；其他 = 忽略（含 BADORGANIZE 时返回乱七八糟的下标）
 function bankOrganizeJson(allText) {
@@ -233,6 +243,7 @@ function chatReply(req, res, body, cfg) {
   if (allText.includes("PICKFAIL") && allText.includes("<shortlist>")) return reply(res, 500, { error: { message: "boom" } });
   if (isPractice(allText)) return reply(res, 200, done({ content: practiceJson(allText) }), delay);
   if (allText.includes("<daily_question_data>")) return reply(res, 200, done({ content: analysisJson(allText) }), delay);
+  if (allText.includes("<administrator_message>")) return reply(res, 200, done({ content: bankChatJson(allText) }), delay);
   if (allText.includes("<zip_files>")) return reply(res, 200, done({ content: bankOrganizeJson(allText) }), delay);
   if (allText.includes("<knowledge_point_list_of_this_question>")) return reply(res, 200, done({ content: bankGradeJson(allText) }), delay);
   if (allText.includes("<knowledge_point_list>")) {
@@ -286,6 +297,7 @@ http.createServer((req, res) => {
     if (allText.includes("PICKFAIL") && allText.includes("<shortlist>")) return reply(res, 500, { error: { message: "boom" } });
     if (isPractice(allText)) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: practiceJson(allText) }] }), delay);
     if (allText.includes("<daily_question_data>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: analysisJson(allText) }] }), delay);
+    if (allText.includes("<administrator_message>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankChatJson(allText) }] }), delay);
     if (allText.includes("<zip_files>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankOrganizeJson(allText) }] }), delay);
     if (allText.includes("<knowledge_point_list_of_this_question>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankGradeJson(allText) }] }), delay);
     if (allText.includes("<knowledge_point_list>")) {

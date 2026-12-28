@@ -595,7 +595,35 @@ if (!db.prepare('PRAGMA table_info(pr_sessions)').all().some((c) => c.name === '
 if (startVersion < 20) db.exec('PRAGMA user_version = 20');
 if (!db.prepare('PRAGMA table_info(pr_items)').all().some((c) => c.name === 'carried')) db.exec('ALTER TABLE pr_items ADD COLUMN carried INTEGER NOT NULL DEFAULT 0');   // 22 = 这道题是前几次没做完、顺延过来的
 if (startVersion < 21) db.exec('PRAGMA user_version = 21');
+// 23 = 对话导入：草稿（bq_jobs.draft）、草稿条目（AI 识别 + 管理员矫正的结果，确认后才合并成题）、对话记录
+if (!db.prepare('PRAGMA table_info(bq_jobs)').all().some((c) => c.name === 'draft')) {
+  db.exec("ALTER TABLE bq_jobs ADD COLUMN draft INTEGER NOT NULL DEFAULT 0");
+  db.exec("ALTER TABLE bq_jobs ADD COLUMN draft_state TEXT NOT NULL DEFAULT ''");   // '' | review | merged
+}
+db.exec(`
+CREATE TABLE IF NOT EXISTS bq_draft_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL REFERENCES bq_jobs(id) ON DELETE CASCADE,
+  qfile INTEGER NOT NULL REFERENCES bq_job_files(id) ON DELETE CASCADE,
+  rfile INTEGER REFERENCES bq_job_files(id) ON DELETE SET NULL,
+  year INTEGER,
+  number TEXT NOT NULL DEFAULT '',
+  qtype TEXT NOT NULL DEFAULT 'mcq',
+  src TEXT NOT NULL DEFAULT 'ai',            -- ai | program | admin | chat
+  skip INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_bq_di_job ON bq_draft_items (job_id);
+CREATE TABLE IF NOT EXISTS bq_draft_msgs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  job_id INTEGER NOT NULL REFERENCES bq_jobs(id) ON DELETE CASCADE,
+  who TEXT NOT NULL,                          -- admin | ai
+  text TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_bq_dm_job ON bq_draft_msgs (job_id);
+`);
 if (startVersion < 22) db.exec('PRAGMA user_version = 22');
+if (startVersion < 23) db.exec('PRAGMA user_version = 23');
 
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 

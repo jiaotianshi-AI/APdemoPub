@@ -8,6 +8,7 @@ const config = require('./config');
 const files = require('./files');
 const zip = require('./zip');
 const bank = require('./bank');
+const draft = require('./bank-draft');
 const daily = require('./daily');
 const analysis = require('./bank-analysis');
 const { httpError, readJson, sendJson } = require('./http');
@@ -144,9 +145,43 @@ async function importZip(req, res, ctx, bankId) {
   sendJson(res, 202, { job: jobView(db.prepare('SELECT * FROM bq_jobs WHERE id = ?').get(jobId)) });
 }
 
+// ---- 对话导入（草稿）----
+async function draftUpload(req, res, ctx, bankId) {
+  bankRow(bankId);
+  const tmp = await receiveZip(req);
+  let name = '';
+  try { name = decodeURIComponent(String(req.headers['x-file-name'] || '')); } catch (e) { name = ''; }
+  name = files.cleanName(name || 'questions.zip').replace(/\.pdf$/i, '');
+  try {
+    const entries = zip.listEntries(tmp);
+    if (!entries.some((e) => !e.isDir && /\.(pdf|zip)$/i.test(e.name))) throw new zip.ZipError('NO_PDF', '压缩包里没有找到 PDF 文件。');
+  } catch (e) {
+    fs.unlink(tmp, () => {});
+    throw httpError(422, (e && e.code) || 'BAD_ZIP', e instanceof zip.ZipError ? e.message : '压缩包无法读取。');
+  }
+  const id = bank.createJob(bankId, tmp, name, ctx.account.username, true);
+  sendJson(res, 202, { draft: draft.view(db.prepare('SELECT * FROM bq_jobs WHERE id = ?').get(id)) });
+}
+async function draftRoutes(req, res, ctx, M, pathname) {
+  let m = /^\/api\/admin\/bank\/banks\/(\d+)\/drafts$/.exec(pathname);
+  if (m && M === 'GET') { bankRow(Number(m[1])); return sendJson(res, 200, { drafts: draft.list(Number(m[1])) }); }
+  if (m && M === 'POST') return draftUpload(req, res, ctx, Number(m[1]));
+  m = /^\/api\/admin\/bank\/drafts\/(\d+)(?:\/(chat|merge|items))?(?:\/(\d+))?$/.exec(pathname);
+  if (!m) return false;
+  const j = draft.jobOf(Number(m[1])), sub = m[2], itemId = m[3] ? Number(m[3]) : null;
+  if (!sub && !itemId && M === 'GET') return sendJson(res, 200, { draft: draft.view(j) });
+  if (!sub && M === 'DELETE') { draft.discard(j, ctx.account.username); return sendJson(res, 200, { ok: true }); }
+  if (sub === 'chat' && M === 'POST') { const b = await readJson(req); const r = await draft.chat(j, b.text, ctx.account.username); return sendJson(res, 200, Object.assign(r, { draft: draft.view(draft.jobOf(j.id)) })); }
+  if (sub === 'merge' && M === 'POST') { const n = draft.merge(j, ctx.account.username); return sendJson(res, 200, { merged: n }); }
+  if (sub === 'items' && !itemId && M === 'POST') { draft.addItem(j, await readJson(req)); return sendJson(res, 200, { draft: draft.view(draft.jobOf(j.id)) }); }
+  if (sub === 'items' && itemId && M === 'PATCH') { draft.patchItem(j, itemId, await readJson(req)); return sendJson(res, 200, { draft: draft.view(draft.jobOf(j.id)) }); }
+  if (sub === 'items' && itemId && M === 'DELETE') { draft.removeItem(j, itemId); return sendJson(res, 200, { draft: draft.view(draft.jobOf(j.id)) }); }
+  return false;
+}
+
 function latestJob(res, bankId) {
   bankRow(bankId);
-  const j = db.prepare('SELECT * FROM bq_jobs WHERE bank_id = ? ORDER BY id DESC LIMIT 1').get(bankId);
+  const j = db.prepare('SELECT * FROM bq_jobs WHERE bank_id = ? AND draft = 0 ORDER BY id DESC LIMIT 1').get(bankId);
   sendJson(res, 200, { job: j ? jobView(j) : null });
 }
 
@@ -351,7 +386,7 @@ const DIAG_MAX_BYTES = 3 * 1024 * 1024;
 const jparse = (s) => { try { return JSON.parse(s) || {}; } catch (e) { return {}; } };
 function diagnostics(res, ctx, bankId, quiet) {
   const b = bankRow(bankId);
-  const job = db.prepare('SELECT * FROM bq_jobs WHERE bank_id = ? ORDER BY id DESC LIMIT 1').get(bankId);
+  const job = db.prepare('SELECT * FROM bq_jobs WHERE bank_id = ? AND draft = 0 ORDER BY id DESC LIMIT 1').get(bankId);
   const cfg = daily.aiConfig();
   const out = [];
   const P = (s) => out.push(s === undefined ? '' : s);
@@ -435,7 +470,7 @@ async function packageBank(req, res, ctx, bankId, url) {
   const b = bankRow(bankId);
   const withPdf = url.searchParams.get('pdf') !== '0';
   const qs = db.prepare('SELECT * FROM bq_questions WHERE bank_id = ? ORDER BY year, CAST(number AS INTEGER), number, id').all(bankId);
-  const job = db.prepare('SELECT * FROM bq_jobs WHERE bank_id = ? ORDER BY id DESC LIMIT 1').get(bankId);
+  const job = db.prepare('SELECT * FROM bq_jobs WHERE bank_id = ? AND draft = 0 ORDER BY id DESC LIMIT 1').get(bankId);
   const entries = [];
   const fileEntry = new Map();       // file_id → zip 里的路径（共用的答案表只放一份）
   const used = new Set();
@@ -576,6 +611,7 @@ module.exports = async function adminBankApi(req, res, pathname, ctx) {
   if (m && M === 'GET') return packageBank(req, res, ctx, Number(m[1]), url);
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/analysis(\/export)?$/.exec(pathname);
   if (m && M === 'GET') return m[2] ? analysisExport(res, ctx, Number(m[1])) : analysisJson(res, Number(m[1]));
+  if (/^\/api\/admin\/bank\/(banks\/\d+\/drafts|drafts\/)/.test(pathname)) { const r = await draftRoutes(req, res, ctx, M, pathname); if (r !== false) return; }
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/redetect-parts$/.exec(pathname);
   if (m && M === 'POST') return redetectParts(res, ctx, Number(m[1]));
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/merge$/.exec(pathname);

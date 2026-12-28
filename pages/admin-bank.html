@@ -45,9 +45,45 @@
     <div class="tabs" role="group" aria-label="题库功能" id="main-tabs">
       <button type="button" class="tab" data-tab="questions" aria-pressed="true">题目</button>
       <button type="button" class="tab" data-tab="import" aria-pressed="false">导入</button>
+      <button type="button" class="tab" data-tab="chat" aria-pressed="false">对话导入</button>
       <button type="button" class="tab" data-tab="analysis" aria-pressed="false">知识点分析</button>
       <button type="button" class="tab" data-tab="log" aria-pressed="false">使用记录</button>
     </div>
+
+    <!-- 对话导入：AI 先识别 → 你在对话里指出错误、AI 二次处理 → 确认后合并入库 -->
+    <section id="tab-chat" class="panel-block" hidden aria-labelledby="chat-title">
+      <h2 id="chat-title">对话导入</h2>
+      <p class="muted">上传 zip 后，AI 先把文件识别成题目（这一步<strong>不会动题库</strong>）。你检查下面的清单：直接改表格，或者在对话里告诉 AI 哪里不对（例如“scan-58.pdf 里是第 58 和 59 两题”），AI 会对没识别成功的文件重新处理。都对了再点“合并导入题库”。</p>
+      <div class="actions-row">
+        <label class="btn" for="c-zip" id="c-zip-label">选择 zip 文件</label>
+        <input id="c-zip" type="file" accept=".zip,application/zip" class="sr-only">
+        <span id="c-zip-name" class="muted"></span>
+        <button type="button" class="btn primary" id="c-start" disabled>上传并识别</button>
+      </div>
+      <p id="c-msg" class="status" role="status"></p>
+      <div id="c-open" class="c-open"></div>
+      <div id="c-draft" hidden>
+        <div id="c-status" class="job-box" aria-live="polite"></div>
+        <h3 class="sub">AI 识别出的题（可直接修改）</h3>
+        <div class="c-scroll"><table class="c-table" id="c-items"><caption class="sr-only">识别出的题</caption>
+          <thead><tr><th scope="col">文件</th><th scope="col">年度</th><th scope="col">题号</th><th scope="col">类型</th><th scope="col">小问数</th><th scope="col">评分标准</th><th scope="col">跳过</th><th scope="col">操作</th></tr></thead>
+          <tbody></tbody></table></div>
+        <h3 class="sub">还没配上的文件</h3>
+        <ul id="c-free" class="c-free"></ul>
+        <h3 class="sub">和 AI 对话</h3>
+        <div id="c-log" class="c-log" role="log" aria-live="polite" tabindex="0"></div>
+        <form id="c-form" novalidate>
+          <label for="c-text" class="sr-only">告诉 AI 哪里不对</label>
+          <textarea id="c-text" rows="3" maxlength="2000" placeholder="例如：scan-58.pdf 里是 2021 年第 58 和 59 两道选择题；SG-Q03.pdf 是第 3 题的评分标准"></textarea>
+          <div class="actions-row"><button type="submit" class="btn primary" id="c-send">发送</button> <span id="c-send-msg" class="muted" role="status"></span></div>
+        </form>
+        <div class="actions-row">
+          <button type="button" class="btn primary" id="c-merge">合并导入题库</button>
+          <button type="button" class="btn" id="c-discard">丢弃这份草稿</button>
+        </div>
+        <p id="c-merge-msg" class="status" role="status"></p>
+      </div>
+    </section>
 
     <!-- 导入 -->
     <section id="tab-import" class="panel-block" hidden aria-labelledby="import-title">
@@ -182,5 +218,6 @@
 
   <script src="/assets/js/page-common.js"></script>
   <script src="/assets/js/admin-bank.js"></script>
+  <script src="/assets/js/admin-bank-chat.js"></script>
 </body>
 </html>
