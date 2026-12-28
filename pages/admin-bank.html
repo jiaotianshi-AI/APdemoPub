@@ -74,6 +74,7 @@
     <!-- 题目 -->
     <section id="tab-questions" aria-labelledby="q-title">
       <h2 id="q-title" class="sr-only">题目</h2>
+      <p class="muted"><button type="button" class="btn small" id="redetect-btn">检测一个 PDF 里有几道选择题</button> <span id="redetect-msg" role="status"></span> 一个 PDF 里如果有几道互相独立的选择题（例如第 58、59 题在同一页），会改成题组，学生每道题各有一排选项；改完请核对每个小问的答案。不调用 AI。</p>
       <form class="qfilters" id="qfilters" novalidate>
         <div class="field"><label for="f-year">年度</label><select id="f-year"><option value="">全部</option></select></div>
         <div class="field"><label for="f-type">类型</label><select id="f-type"><option value="">全部</option><option value="mcq">选择题</option><option value="frq">FRQ</option></select></div>

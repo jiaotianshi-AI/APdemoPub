@@ -302,6 +302,25 @@ function deleteQuestion(res, ctx, id) {
   sendJson(res, 200, { ok: true });
 }
 
+// 不调用 AI：重新数一遍每道选择题 PDF 里有几组选项；只改“还没核对过、现在是 1 个小问、能读出文字”的题，改完标记“请核对小问数量”
+async function redetectParts(res, ctx, bankId) {
+  bankRow(bankId);
+  const rows = db.prepare("SELECT * FROM bq_questions WHERE bank_id = ? AND qtype = 'mcq' AND parts_checked = 0 AND COALESCE(part_count, 1) = 1 AND status = 'done'").all(bankId);
+  const changed = [];
+  for (const q of rows) {
+    const rd = (fid) => { const f = db.prepare('SELECT * FROM files WHERE id = ?').get(fid); return fs.readFileSync(files.pathFor(f.stored_name)); };
+    const n = await bank.detectParts([rd(q.question_file_id), ...bank.extraFiles(q.id, 'question').map(rd)]);
+    if (n < 2) continue;
+    const list = bank.splitAnswers(q.answer_key, n);   // 原来的答案留在第 1 个，其余留空等管理员补
+    const key = list.join(',');
+    const flags = bank.computeFlags({ tags: bank.parseArr(q.tags), year: q.year, number: q.number, qtype: 'mcq', part_count: n, parts_checked: 0, answer_key: key, answer_source: q.answer_source, rubric_file_id: q.rubric_file_id, max_score: q.max_score });
+    db.prepare('UPDATE bq_questions SET part_count = ?, answer_key = ?, flags = ?, updated_at = ? WHERE id = ?').run(n, key, JSON.stringify(flags), now(), q.id);
+    changed.push({ id: q.id, year: q.year, number: q.number, parts: n });
+  }
+  audit(ctx.account.username, 'bank_redetect_parts', String(bankId), `${changed.length} changed of ${rows.length}`);
+  sendJson(res, 200, { checked: rows.length, changed });
+}
+
 function reanalyzeQuestion(res, ctx, id) {
   const q = questionRow(id);
   if (!['done', 'error'].includes(q.status)) throw httpError(409, 'BUSY', '这道题正在分析中，请稍等。');
@@ -557,6 +576,8 @@ module.exports = async function adminBankApi(req, res, pathname, ctx) {
   if (m && M === 'GET') return packageBank(req, res, ctx, Number(m[1]), url);
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/analysis(\/export)?$/.exec(pathname);
   if (m && M === 'GET') return m[2] ? analysisExport(res, ctx, Number(m[1])) : analysisJson(res, Number(m[1]));
+  m = /^\/api\/admin\/bank\/banks\/(\d+)\/redetect-parts$/.exec(pathname);
+  if (m && M === 'POST') return redetectParts(res, ctx, Number(m[1]));
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/merge$/.exec(pathname);
   if (m && M === 'POST') return mergeQuestions(req, res, ctx, Number(m[1]));
   m = /^\/api\/admin\/bank\/questions\/(\d+)(?:\/(reanalyze|rubric))?$/.exec(pathname);

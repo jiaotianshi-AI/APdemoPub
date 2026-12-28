@@ -348,6 +348,20 @@ function ruleMinutes(qtype, parts, maxScore) {
   return Math.min(30, Math.max(6, maxScore ? Math.round(maxScore * 1.6) : 15));
 }
 
+// 一个 PDF 里有几道选择题：数文字里选项 “(A)” 出现了几次（每道题一个）。读不出文字（扫描件）返回 0
+function countOptionSets(text) {
+  const t = String(text || '');
+  const a = (t.match(/\(A\)/g) || []).length;
+  const b = a ? 0 : (t.match(/^\s*A[.)]\s+\S/gm) || []).length;
+  const n = a || b;
+  return n >= 1 && n <= 12 ? n : 0;
+}
+async function detectParts(bufs) {
+  let n = 0;
+  for (const buf of bufs) { try { n += countOptionSets(await ai.extractPdfText(buf, 'question')); } catch (e) { return 0; } }
+  return n;
+}
+
 const analyzing = new Set();
 async function analyzeQuestion(id) {
   const q = db.prepare('SELECT * FROM bq_questions WHERE id = ?').get(id);
@@ -398,7 +412,10 @@ async function analyzeQuestion(id) {
     const numRange = /^\s*(\d{1,3})(?:\s*[-–]\s*(\d{1,3}))?\s*$/.exec(number || '');
     const startNo = numRange ? Number(numRange[1]) : null;
     const rangeParts = qtype === 'mcq' ? (numRange && numRange[2] && Number(numRange[2]) > startNo && Number(numRange[2]) - startNo < 30 ? Number(numRange[2]) - startNo + 1 : rg ? rg.b - rg.a + 1 : null) : null;
-    const parts = q.parts_checked ? (q.part_count || 1) : (rangeParts || aiParts);   // 管理员核对过（或合并出来的）小问数量不被 AI 覆盖；文件名/题号里的范围优先于 AI
+    // 程序再数一遍 PDF 里的选项组：AI 常把“一页里两道互相独立的选择题”当成一道（管理员核对过的、文件名里有范围的不动）
+    let optSets = 0;
+    if (qtype === 'mcq' && !q.parts_checked && !rangeParts) { optSets = await detectParts([rd(q.question_file_id), ...extraFiles(id, 'question').map(rd)]); dg.optionSets = optSets; saveDiag(); }
+    const parts = q.parts_checked ? (q.part_count || 1) : (rangeParts || Math.max(aiParts, optSets));   // 管理员核对过（或合并出来的）小问数量不被 AI 覆盖；文件名/题号里的范围优先于 AI
     let answer = '', source = '';
     if (qtype === 'mcq') {
       let list;
@@ -501,4 +518,4 @@ function reanalyze(id) {
   kick();
 }
 
-module.exports = { rangeFromName, parseAnswerKey, computeFlags, splitAnswers, extraFiles, AP_BIO_TAGS, cleanTagList, matchTags, parseArr, questionView, createJob, addSingle, reanalyze, resume, kick, zipPathFor, naturalSort, stop() { stopped = true; } };
+module.exports = { countOptionSets, detectParts, rangeFromName, parseAnswerKey, computeFlags, splitAnswers, extraFiles, AP_BIO_TAGS, cleanTagList, matchTags, parseArr, questionView, createJob, addSingle, reanalyze, resume, kick, zipPathFor, naturalSort, stop() { stopped = true; } };

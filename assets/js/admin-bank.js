@@ -268,6 +268,14 @@
   var qt = null;
   function onQFilter() { clearTimeout(qt); qt = setTimeout(function () { loadQuestions(true); }, 250); }
   ["f-year", "f-type", "f-tag", "f-status"].forEach(function (id) { $(id).addEventListener("change", onQFilter); });
+  $("redetect-btn").addEventListener("click", function () {
+    if (!state.bank) return;
+    var m = $("redetect-msg"); m.textContent = "检测中…"; $("redetect-btn").disabled = true;
+    api("POST", "/api/admin/bank/banks/" + state.bank + "/redetect-parts").then(function (r) {
+      m.textContent = "检查了 " + r.checked + " 道选择题，改了 " + r.changed.length + " 道" + (r.changed.length ? "：" + r.changed.map(function (c) { return "#" + c.id + "（" + (c.year || "?") + " 第 " + (c.number || "?") + " 题 → " + c.parts + " 个小问）"; }).join("、") + "。请到这些题里核对答案。" : "。");
+      loadQuestions(true); loadBanks(state.bank);
+    }).catch(function (e) { m.textContent = e.message; }).then(function () { $("redetect-btn").disabled = false; });
+  });
   $("f-q").addEventListener("input", onQFilter);
   $("qfilters").addEventListener("submit", function (e) { e.preventDefault(); });
 

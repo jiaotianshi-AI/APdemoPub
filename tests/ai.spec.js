@@ -2562,3 +2562,39 @@ test("每日练习：当天没做完的题自动顺延——下一次练习里�
   expect(d.session.reason).toContain("carried over");
   await s.admin.dispose();
 });
+
+test("题库：一个 PDF 里有两道独立的选择题 → 导入分析时程序数出两组选项，作为 2 个小问的题组；“检测一个 PDF 里有几道选择题”可批量修正已有的题（不调用 AI，核对过的不动）", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const two = "58. Which drug (A) one (B) two 59. Which ratio (A) 0.32 (B) 0.31";   // 测试用的 PDF 生成器只保留前 100 个字符
+  const b = await bankWith(admin);
+  await importZip(admin, b.id, makeZip([
+    { name: "2021_MCQ_58.pdf", data: textPdf("TAGS=3.3 ANSWER=A " + two) },
+    { name: "2021_MCQ_60.pdf", data: textPdf("TAGS=3.3 ANSWER=B 60. A single question (A) a (B) b (C) c (D) d") }
+  ]));
+  const job = await waitJob(admin, b.id);
+  expect(job.status, job.message).toBe("done");
+  const qs = await bankQs(admin, b.id);
+  const q58 = qs.find((q) => q.number === "58"), q60 = qs.find((q) => q.number === "60");
+  expect([q58.partCount, q58.flags.includes("group_check")]).toEqual([2, true]);   // 数出 2 组选项 → 2 个小问，请管理员核对
+  expect(q60.partCount).toBe(1);
+  // 批量检测：已有的老题（现在是 1 个小问）
+  const files = require("../server/files");
+  const now = new Date().toISOString();
+  const mk = (txt, checked) => Number(gdb.prepare("INSERT INTO bq_questions (bank_id, year, number, qtype, question_file_id, tags, answer_key, status, parts_checked, created_at, updated_at) VALUES (?, 2022, ?, 'mcq', ?, '[]', 'B', 'done', ?, ?, ?)").run(b.id, txt.slice(0, 3), files.saveBuffer(textPdf(txt), "x.pdf", null), checked, now, now).lastInsertRowid);
+  const old = mk("61. First (A) a (B) b 62. Second (A) c (B) d", 0);
+  const one = mk("63. Only (A) a (B) b", 0);
+  const checked = mk("64. First (A) a 65. Second (A) b", 1);              // 管理员核对过：不动
+  const r = await admin.post(`/api/admin/bank/banks/${b.id}/redetect-parts`, { headers: H });
+  expect(r.status(), await r.text()).toBe(200);
+  const res = await r.json();
+  expect(res.changed.map((c) => [c.id, c.parts])).toEqual([[old, 2]]);
+  const after = await bankQs(admin, b.id);
+  const o = after.find((q) => q.id === old);
+  expect([o.partCount, o.answers, o.flags.includes("group_check")]).toEqual([2, ["B", ""], true]);   // 原答案留在第 1 个小问，第 2 个等管理员补
+  expect(after.find((q) => q.id === one).partCount).toBe(1);
+  expect(after.find((q) => q.id === checked).partCount).toBe(1);
+  expect((await (await playwright.request.newContext({ baseURL, storageState: ANON })).post(`/api/admin/bank/banks/${b.id}/redetect-parts`, { headers: H })).status()).toBe(401);
+  await admin.dispose();
+});
