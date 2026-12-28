@@ -2473,6 +2473,8 @@ test("每日练习：整个流程——学生作答（选择题 + FRQ）、提�
   const det = await (await s.sctx.get(`/api/supervisor/practice/students/${s.stu.id}/sessions/${ov.sessions[0].id}`)).json();
   expect(det.items.map((x) => x.type)).toEqual(["mcq", "mcq", "frq"]);
   expect(det.items[2].result.score).toBe(6);
+  expect(det.items[2].questionFileIds).toEqual([s.f.questions[0].fileId]);
+  expect((await s.sctx.get(`/api/supervisor/bank/files/${det.items[2].questionFileIds[0]}`)).status()).toBe(200);   // 家长能打开题目 PDF
   expect(det.summary.summary).toBe("Mock daily summary.");
   // 学生看不到家长的接口
   expect((await s.tctx.get(`/api/supervisor/practice/students/${s.stu.id}/sessions/${ov.sessions[0].id}`)).status()).toBe(403);

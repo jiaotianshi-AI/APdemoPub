@@ -408,3 +408,6 @@ details.panel-block[open] > summary { margin-bottom: 6px; }
 .content[data-ap="1"][data-tab="practice"] #d-analysis-panel, .content[data-ap="1"][data-tab="analysis"] #p-panel { display: none; }
 .content:not([data-legacy="1"]) .legacy-daily { display: none; }
 @media (max-width: 480px) { .ap-tab { flex: 1 1 auto; padding: 0 10px; } }
+.p-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.p-links a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+.p-ans-label { margin: 6px 0 2px; font-weight: 700; }

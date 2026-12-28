@@ -105,7 +105,14 @@
         var b = el("div", "p-item");
         b.appendChild(el("strong", "", "#" + it.questionId + " " + (it.year || "年度未知") + " " + (it.number ? "第 " + it.number + " 题" : "") + " " + (it.type === "mcq" ? "选择题" : "FRQ") + "　" + it.bank));
         b.appendChild(el("p", "hint", "用时 " + Math.round(it.seconds / 60) + " 分钟" + (it.estMinutes ? "（预计 " + it.estMinutes + "）" : "") + "；知识点：" + (it.tags.join("、") || "—")));
-        if (it.answer) b.appendChild(el("pre", "p-ans", it.answer));
+        var links = el("p", "p-links");
+        (it.questionFileIds || []).forEach(function (fid, i) {
+          var a = el("a", "btn", "看题目 PDF" + (it.questionFileIds.length > 1 ? " " + (i + 1) : "")); a.href = "/api/supervisor/bank/files/" + fid; a.target = "_blank"; a.rel = "noopener noreferrer";
+          a.setAttribute("aria-label", "看题目 PDF：#" + it.questionId + (i ? "（第 " + (i + 1) + " 个）" : "")); links.appendChild(a);
+        });
+        b.appendChild(links);
+        b.appendChild(el("p", "p-ans-label", "学生的答案"));
+        b.appendChild(it.answer ? el("pre", "p-ans", it.answer) : el("p", "muted", "（没有作答）"));
         var res = it.result;
         if (res) {
           b.appendChild(el("p", "", "得分 " + res.score + (res.maxScore ? " / " + res.maxScore : "") + (res.noAnswer ? "（没有作答）" : "")));

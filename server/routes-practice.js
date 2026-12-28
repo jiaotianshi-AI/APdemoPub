@@ -251,7 +251,7 @@ function sessionDetail(res, ctx, idText, sidText) {
     session: { id: s.id, day: s.day, status: s.status, start: s.start_hm, end: s.end_hm, budgetMinutes: s.budget_minutes, pickedBy: s.picked_by, reason: s.pick_reason, startedAt: s.started_at, submittedAt: s.submitted_at },
     items: practice.itemRows(s.id).map((r) => {
       const v = bank.questionView(db.prepare('SELECT * FROM bq_questions WHERE id = ?').get(r.question_id));
-      return { id: r.id, position: r.position, questionId: v.id, bank: bankName(v.bankId), year: v.year, number: v.number, type: v.type, tags: v.tags, estMinutes: v.estMinutes, answer: r.answer_text, seconds: r.seconds, status: r.grade_status, error: r.error, result: parseJson(r.result, null) };
+      return { id: r.id, position: r.position, questionId: v.id, questionFileIds: [v.questionFileId, ...v.extraQuestionFileIds], bank: bankName(v.bankId), year: v.year, number: v.number, type: v.type, tags: v.tags, estMinutes: v.estMinutes, answer: r.answer_text, seconds: r.seconds, status: r.grade_status, error: r.error, result: parseJson(r.result, null) };
     }),
     summary: sum ? parseJson(sum.content, null) : null
   });
