@@ -27,7 +27,9 @@ function itemView(it, v, sessionDone) {
   };
   if (sessionDone) {
     out.tags = v.tags;
-    out.result = res ? { score: res.score, maxScore: res.maxScore, feedback: res.feedback || '', weakPoints: (res.weakPoints || []).map((p) => ({ tag: p.tag, reason: p.reason })), noAnswer: !!res.noAnswer } : null;
+    out.result = res ? { score: res.score, maxScore: res.maxScore, feedback: res.feedback || '', weakPoints: (res.weakPoints || []).map((p) => ({ tag: p.tag, reason: p.reason })), noAnswer: !!res.noAnswer,
+      parts: Array.isArray(res.parts) ? res.parts.map((x) => ({ part: x.part, given: x.given, correct: x.correct, right: !!x.right })) : [],
+      criteria: (res.criteria || []).map((c) => ({ point: c.point, earned: c.earned, max: c.max, comment: c.comment })) } : null;
     out.error = it.error;
   }
   return out;

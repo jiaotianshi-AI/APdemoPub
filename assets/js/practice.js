@@ -22,6 +22,7 @@
       grading: "已提交，正在评分……评分好了会自动出现。", done: "今天的练习已提交，辛苦了！",
       score: "得分", noAnswer: "没有作答", weak: "需要加强", summaryTitle: "今天的总结（AI，英文）", strengths: "做得好的地方", weaknesses: "需要加强", nextSteps: "接下来",
       gradeError: "这道题暂时没能评分，家长可以重新评分。",
+      viewPdf: "看题目 PDF", yourAns: "你的答案", correctAns: "正确答案", partN: "第 {n} 小问", crit: "得分点", blank: "（空）",
       recent: "过往练习", histEmpty: "还没有做过练习。", histLine: "{n} 题，得分率 {p}%", histNoScore: "{n} 题",
       errors: { NETWORK: "网络有问题，请稍后再试。", NOT_ACTIVE: "现在不能作答了，请刷新页面。", ALREADY_SUBMITTED: "今天的练习已经提交了。", ANSWER_TOO_LONG: "答案太长了。", DEFAULT: "出错了，请稍后再试。" }
     },
@@ -43,6 +44,7 @@
       grading: "Submitted. Grading… results will appear here automatically.", done: "Today's practice is submitted. Well done!",
       score: "Score", noAnswer: "No answer", weak: "Needs work", summaryTitle: "Today's summary (AI)", strengths: "Strengths", weaknesses: "Needs work", nextSteps: "Next steps",
       gradeError: "This question could not be graded yet; your parent can regrade it.",
+      viewPdf: "View question PDF", yourAns: "Your answer", correctAns: "Correct answer", partN: "Part {n}", crit: "Scoring points", blank: "(blank)",
       recent: "Past practice", histEmpty: "No practice yet.", histLine: "{n} questions, {p}% of points", histNoScore: "{n} questions",
       errors: { NETWORK: "Network problem. Please try again.", NOT_ACTIVE: "You cannot answer right now. Please refresh the page.", ALREADY_SUBMITTED: "Today's practice was already submitted.", ANSWER_TOO_LONG: "Your answer is too long.", DEFAULT: "Something went wrong. Please try again." }
     }
@@ -257,25 +259,47 @@
     $("confirm-dialog").close(); state.busy = true; state.msg = ""; renderToday();
     flush().then(function () { return request("POST", "/api/student/practice/submit"); }).then(function (d) {
       state.busy = false; clearInterval(state.tick); state.tick = null; state.data = d; state.sessionId = d.session ? d.session.id : null; render(); schedulePoll();
+      try { window.scrollTo(0, 0); var rb = document.querySelector(".res-item"); if (rb) rb.scrollIntoView(); } catch (e2) { /* 忽略 */ }   // 提交后马上看到结果
     }, function (e) { state.busy = false; state.msg = errText(e); renderToday(); });
   }
 
   /* ---------- 提交后：每题结果和总结 ---------- */
   function chips(list) { var ul = el("ul", "q-meta"); list.forEach(function (t) { ul.appendChild(el("li", "chip ok", t)); }); return ul; }
+  // 一道题做完后的结果：题目 PDF、你的答案、正确答案（选择题）、AI 评分和反馈
+  function resultBox(it, i) {
+    var box = el("div", "res-item"); box.appendChild(el("h3", "", fill(T().q, { n: i + 1 }) + " · " + (it.type === "mcq" ? T().mcq : T().frq)));
+    var links = el("p", "res-links");
+    (it.files || []).forEach(function (u, k) { var a = el("a", "btn", T().viewPdf + ((it.files.length > 1) ? " " + (k + 1) : "")); a.href = u; a.target = "_blank"; a.rel = "noopener noreferrer"; links.appendChild(a); });
+    box.appendChild(links);
+    var r = it.result;
+    if (it.type === "mcq" && r && r.parts && r.parts.length) {
+      var ul = el("ul", "res-parts");
+      r.parts.forEach(function (p) {
+        var li = el("li", p.right ? "ok" : "bad", (r.parts.length > 1 ? fill(T().partN, { n: p.part }) + "：" : "") + T().yourAns + " " + (p.given && p.given !== "-" ? p.given : T().blank) + "　" + T().correctAns + " " + (p.correct || "?") + (p.right ? " ✓" : " ✗"));
+        ul.appendChild(li);
+      });
+      box.appendChild(ul);
+    } else {
+      box.appendChild(el("p", "res-label", T().yourAns));
+      box.appendChild(it.answer ? el("pre", "res-ans", it.answer) : el("p", "muted", T().noAnswer));
+    }
+    if (r) {
+      box.appendChild(el("p", "res-score", r.noAnswer ? T().noAnswer : T().score + ": " + r.score + (r.maxScore ? " / " + r.maxScore : "")));
+      if (r.criteria && r.criteria.length) {
+        box.appendChild(el("p", "res-label", T().crit));
+        var cl = el("ul", "res-crit"); r.criteria.forEach(function (c) { cl.appendChild(el("li", "", c.point + " — " + c.earned + "/" + c.max + (c.comment ? "：" + c.comment : ""))); }); box.appendChild(cl);
+      }
+      if (r.feedback) box.appendChild(el("p", "fb", r.feedback));
+      if (r.weakPoints && r.weakPoints.length) { box.appendChild(el("p", "fb-label", T().weak)); box.appendChild(chips(r.weakPoints.map(function (p) { return p.tag; }))); }
+    } else if (it.status === "error") box.appendChild(el("p", "msg error", T().gradeError));
+    else box.appendChild(el("p", "muted", T().loading));
+    return box;
+  }
+
   function renderResults(card, d) {
     var s = d.session;
     card.appendChild(el("p", "state-text", s.grading > 0 ? T().grading : T().done));
-    s.items.forEach(function (it, i) {
-      var box = el("div", "res-item"); box.appendChild(el("h3", "", fill(T().q, { n: i + 1 }) + " · " + (it.type === "mcq" ? T().mcq : T().frq)));
-      var r = it.result;
-      if (r) {
-        box.appendChild(el("p", "", r.noAnswer ? T().noAnswer : T().score + ": " + r.score + (r.maxScore ? " / " + r.maxScore : "")));
-        if (r.feedback) box.appendChild(el("p", "fb", r.feedback));
-        if (r.weakPoints && r.weakPoints.length) { box.appendChild(el("p", "fb-label", T().weak)); box.appendChild(chips(r.weakPoints.map(function (p) { return p.tag; }))); }
-      } else if (it.status === "error") box.appendChild(el("p", "msg error", T().gradeError));
-      else box.appendChild(el("p", "muted", T().loading));
-      card.appendChild(box);
-    });
+    s.items.forEach(function (it, i) { card.appendChild(resultBox(it, i)); });
     var sm = d.summary;
     if (sm) {
       var b = el("div", "summary"); b.appendChild(el("h3", "", T().summaryTitle)); b.appendChild(el("p", "", sm.summary));
@@ -302,12 +326,7 @@
         body.appendChild(el("p", "muted", T().detailLoad));
         request("GET", "/api/student/practice/sessions/" + x.id).then(function (r) {
           clear(body);
-          r.items.forEach(function (it, i) {
-            var box = el("div", "res-item"); box.appendChild(el("h3", "", fill(T().q, { n: i + 1 }) + " · " + (it.type === "mcq" ? T().mcq : T().frq)));
-            var res = it.result;
-            if (res) { box.appendChild(el("p", "", res.noAnswer ? T().noAnswer : T().score + ": " + res.score + (res.maxScore ? " / " + res.maxScore : ""))); if (res.feedback) box.appendChild(el("p", "fb", res.feedback)); if (res.weakPoints && res.weakPoints.length) box.appendChild(chips(res.weakPoints.map(function (p) { return p.tag; }))); }
-            body.appendChild(box);
-          });
+          r.items.forEach(function (it, i) { body.appendChild(resultBox(it, i)); });
           if (r.summary && r.summary.summary) { var sb = el("div", "summary"); sb.appendChild(el("h3", "", T().summaryTitle)); sb.appendChild(el("p", "", r.summary.summary)); body.appendChild(sb); }
         }, function (e) { clear(body); body.appendChild(el("p", "msg error", errText(e))); });
       });

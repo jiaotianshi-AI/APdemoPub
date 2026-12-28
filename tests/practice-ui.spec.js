@@ -64,6 +64,11 @@ test("学生练习页：选择题点选项自动保存、切换题目、提交�
   await expect(page.locator(".res-item").first()).toBeVisible({ timeout: 15000 });
   await expect(page.locator(".res-item").first()).toContainText("得分", { timeout: 20000 });
   await expect(page.locator("#today")).toContainText("今天的练习已提交");
+  // 提交后马上看到：题目 PDF 链接、自己的答案、正确答案（选择题）
+  const first = page.locator(".res-item").first();
+  await expect(first.getByRole("link", { name: "看题目 PDF" })).toHaveAttribute("href", /\/api\/student\/practice\/files\/\d+/);
+  await expect(first).toContainText("你的答案");
+  await expect(first).toContainText("正确答案");
   await noHScroll(page);
   // 历史里出现今天
   await expect(page.locator("#hist li")).toHaveCount(1);

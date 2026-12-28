@@ -20,3 +20,14 @@
 .practice .hist-head { margin-top: 6px; font-weight: 700; color: var(--c-primary-dark); }
 .practice .hist-up { padding: 6px 14px; background: var(--c-card); border: 1px dashed var(--c-border); border-radius: 12px; }
 .practice .hist-body { padding: 0 14px 12px; }
+
+.res-links { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.res-links a.btn { display: inline-flex; align-items: center; text-decoration: none; min-height: 44px; }
+.res-label { margin: 8px 0 2px; font-weight: 700; }
+.res-ans { white-space: pre-wrap; background: var(--c-card, #fff); border: 1px solid var(--c-border, #cbd5e1); border-radius: 8px; padding: 8px 10px; margin: 0 0 6px; font: inherit; }
+.res-parts { list-style: none; padding: 0; margin: 6px 0; }
+.res-parts li { padding: 4px 0; font-weight: 600; }
+.res-parts li.ok { color: #166534; }
+.res-parts li.bad { color: #b91c1c; }
+.res-score { font-weight: 700; margin: 6px 0; }
+.res-crit { margin: 0 0 6px 18px; padding: 0; }
