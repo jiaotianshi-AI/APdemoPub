@@ -47,9 +47,26 @@
       <button type="button" class="tab" data-tab="questions" aria-pressed="true">题目</button>
       <button type="button" class="tab" data-tab="import" aria-pressed="false">导入</button>
       <button type="button" class="tab" data-tab="chat" aria-pressed="false">对话导入</button>
+      <button type="button" class="tab" data-tab="merge" aria-pressed="false">合并题库</button>
       <button type="button" class="tab" data-tab="analysis" aria-pressed="false">知识点分析</button>
       <button type="button" class="tab" data-tab="log" aria-pressed="false">使用记录</button>
     </div>
+
+    <!-- 合并题库：选几个题库 → 查重 → 确认 → 生成新题库（原题库不动） -->
+    <section id="tab-merge" class="panel-block" hidden aria-labelledby="merge-title">
+      <h2 id="merge-title">合并题库</h2>
+      <p class="muted">选两个或更多题库，程序先找出重复的题（PDF 文件相同、文字几乎一样），同年度同题号但不确定的由 AI 看两份 PDF 判断。你确认后生成一个<strong>新题库</strong>：重复的题合并成一道，并互相补全缺的答案、评分标准、知识点、年度题号。<strong>原来的题库不会改动</strong>，PDF 文件共用，确认没问题后你可以自己删掉原题库。</p>
+      <fieldset class="m-banks"><legend>选择要合并的题库</legend><div id="m-banks"></div></fieldset>
+      <div class="field"><label for="m-name">新题库名称</label><input id="m-name" type="text" maxlength="60"></div>
+      <div class="actions-row"><button type="button" class="btn primary" id="m-start" disabled>查找重复题</button> <span id="m-wait" class="muted" role="status"></span></div>
+      <p id="m-msg" class="status" role="status"></p>
+      <div id="m-result" hidden>
+        <div id="m-summary" class="job-box" aria-live="polite"></div>
+        <h3 class="sub">重复和疑似重复的题</h3>
+        <div id="m-groups"></div>
+        <div class="actions-row"><button type="button" class="btn primary" id="m-apply">生成合并后的题库</button> <button type="button" class="btn" id="m-discard">放弃这次合并</button></div>
+      </div>
+    </section>
 
     <!-- 对话导入：AI 先识别 → 你在对话里指出错误、AI 二次处理 → 确认后合并入库 -->
     <section id="tab-chat" class="panel-block" hidden aria-labelledby="chat-title">
@@ -220,5 +237,6 @@
   <script src="/assets/js/page-common.js"></script>
   <script src="/assets/js/admin-bank.js"></script>
   <script src="/assets/js/admin-bank-chat.js"></script>
+  <script src="/assets/js/admin-bank-merge.js"></script>
 </body>
 </html>

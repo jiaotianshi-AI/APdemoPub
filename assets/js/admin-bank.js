@@ -112,7 +112,7 @@
   /* ---------- 标签页 ---------- */
   function showTab(t) {
     state.tab = t;
-    ["questions", "import", "chat", "analysis", "log"].forEach(function (k) { $("tab-" + k).hidden = k !== t; });
+    ["questions", "import", "chat", "merge", "analysis", "log"].forEach(function (k) { $("tab-" + k).hidden = k !== t; });
     Array.prototype.forEach.call($("main-tabs").querySelectorAll(".tab"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-tab") === t ? "true" : "false"); });
     refreshAll();
   }

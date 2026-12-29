@@ -13,7 +13,7 @@ function summarize(req, body) {
       if (b.type === "text") blocks.push({ type: "text", text: b.text });
       else if (b.type === "document") {
         const raw = Buffer.from((b.source && b.source.data) || "", "base64");
-        blocks.push({ type: "document", media_type: b.source && b.source.media_type, bytes: raw.length, head: raw.subarray(0, 5).toString("latin1"), text: raw.toString("latin1").slice(0, 200) });
+        blocks.push({ type: "document", media_type: b.source && b.source.media_type, bytes: raw.length, head: raw.subarray(0, 5).toString("latin1"), text: raw.toString("latin1").slice(0, 200), full: raw.toString("latin1").slice(0, 4000) });
       } else blocks.push({ type: b.type });
     }
   }
@@ -52,6 +52,9 @@ function analysisJson(allText) {
   if (allText.includes("INVENT")) weak.push({ tag: "Invented topic", reason: "x", suggestion: "y" });
   return JSON.stringify({ summary: `模拟分析：共 ${rows.length} 个知识点。`, strengths: rows.length > 2 ? [rows[rows.length - 1][0] + " 掌握得不错"] : [], weaknesses: weak, next_steps: "模拟建议：每天一题继续。" });
 }
+
+// 题库合并：判断两份 PDF 是不是同一道题。两份文字里都含 SAMEQ 就说是，否则不是
+function bankPairJson(allText, sum) { const all = allText + (sum.blocks || []).map((b) => b.full || "").join("\n"); return JSON.stringify({ same: (all.match(/SAMEQ/g) || []).length >= 2, reason: "Mock verdict." }); }
 
 // 对话导入（<administrator_message>）：消息里写 ACTIONS:[...] 就原样执行这些操作（缺的字段补默认值）；写 ASK 就只回复一句话不改东西
 function bankChatJson(allText) {
@@ -244,6 +247,7 @@ function chatReply(req, res, body, cfg) {
   if (allText.includes("PICKFAIL") && allText.includes("<shortlist>")) return reply(res, 500, { error: { message: "boom" } });
   if (isPractice(allText)) return reply(res, 200, done({ content: practiceJson(allText) }), delay);
   if (allText.includes("<daily_question_data>")) return reply(res, 200, done({ content: analysisJson(allText) }), delay);
+  if (allText.includes("Question A") && allText.includes("Question B") && allText.includes("Year/number hints")) return reply(res, 200, done({ content: bankPairJson(allText, sum) }), delay);
   if (allText.includes("<administrator_message>")) return reply(res, 200, done({ content: bankChatJson(allText) }), delay);
   if (allText.includes("<zip_files>")) return reply(res, 200, done({ content: bankOrganizeJson(allText) }), delay);
   if (allText.includes("<knowledge_point_list_of_this_question>")) return reply(res, 200, done({ content: bankGradeJson(allText) }), delay);
@@ -298,6 +302,7 @@ http.createServer((req, res) => {
     if (allText.includes("PICKFAIL") && allText.includes("<shortlist>")) return reply(res, 500, { error: { message: "boom" } });
     if (isPractice(allText)) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: practiceJson(allText) }] }), delay);
     if (allText.includes("<daily_question_data>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: analysisJson(allText) }] }), delay);
+    if (allText.includes("Question A") && allText.includes("Question B") && allText.includes("Year/number hints")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankPairJson(allText, sum) }] }), delay);
     if (allText.includes("<administrator_message>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankChatJson(allText) }] }), delay);
     if (allText.includes("<zip_files>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankOrganizeJson(allText) }] }), delay);
     if (allText.includes("<knowledge_point_list_of_this_question>")) return reply(res, 200, Object.assign(base, { content: [{ type: "text", text: bankGradeJson(allText) }] }), delay);

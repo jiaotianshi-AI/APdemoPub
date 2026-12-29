@@ -9,6 +9,7 @@ const files = require('./files');
 const zip = require('./zip');
 const bank = require('./bank');
 const draft = require('./bank-draft');
+const merge = require('./bank-merge');
 const daily = require('./daily');
 const analysis = require('./bank-analysis');
 const { httpError, readJson, sendJson } = require('./http');
@@ -631,6 +632,15 @@ module.exports = async function adminBankApi(req, res, pathname, ctx) {
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/analysis(\/export)?$/.exec(pathname);
   if (m && M === 'GET') return m[2] ? analysisExport(res, ctx, Number(m[1])) : analysisJson(res, Number(m[1]));
   if (/^\/api\/admin\/bank\/(banks\/\d+\/drafts|drafts\/)/.test(pathname)) { const r = await draftRoutes(req, res, ctx, M, pathname); if (r !== false) return; }
+  if (pathname === '/api/admin/bank/merges' && M === 'POST') { const b = await readJson(req); return sendJson(res, 200, { merge: await merge.create(Array.isArray(b.bankIds) ? b.bankIds : [], b.name, ctx.account.username) }); }
+  m = /^\/api\/admin\/bank\/merges\/(\d+)(?:\/(apply|groups\/(\d+)))?$/.exec(pathname);
+  if (m) {
+    const mg = merge.mergeOf(Number(m[1]));
+    if (!m[2] && M === 'GET') return sendJson(res, 200, { merge: merge.view(mg) });
+    if (!m[2] && M === 'DELETE') { merge.discard(mg, ctx.account.username); return sendJson(res, 200, { ok: true }); }
+    if (m[2] === 'apply' && M === 'POST') { const r = merge.apply(mg, ctx.account.username); return sendJson(res, 200, r); }
+    if (m[3] && M === 'PATCH') { merge.setGroup(mg, m[3], await readJson(req)); return sendJson(res, 200, { merge: merge.view(merge.mergeOf(mg.id)) }); }
+  }
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/redetect-parts$/.exec(pathname);
   if (m && M === 'POST') return redetectParts(res, ctx, Number(m[1]));
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/merge$/.exec(pathname);

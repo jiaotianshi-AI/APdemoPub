@@ -90,3 +90,11 @@ dialog textarea { padding: 10px 12px; border: 1px solid #94a3b8; border-radius: 
 .c-msg { margin: 6px 0; }
 .c-ai { background: var(--c-primary-soft); border-radius: 8px; padding: 6px 8px; }
 #c-text { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; }
+
+/* ---------- 合并题库 ---------- */
+.m-banks { border: 1px solid var(--c-border); border-radius: 12px; padding: 8px 12px; margin: 8px 0; }
+.m-bank { display: block; padding: 8px 0; min-height: 44px; }
+.m-bank input, .m-member input { width: 22px; height: 22px; vertical-align: middle; }
+.m-group { border: 1px solid var(--c-border); border-radius: 12px; padding: 8px 12px; margin: 8px 0; }
+.m-member { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; min-height: 44px; }
+.m-group select { min-height: 44px; max-width: 100%; margin-top: 6px; }

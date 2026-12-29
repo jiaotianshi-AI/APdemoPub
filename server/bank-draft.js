@@ -134,7 +134,7 @@ async function chat(j, text, actor) {
   v.items.forEach((i) => lines.push(`${i.id} | ${i.file} | ${i.rubric || '-'} | ${i.year || '?'} | ${i.number || '?'} | ${i.type} | ${i.skip ? 'yes' : 'no'}`));
   lines.push('', 'Free files (id | path | key? | beginning of text):');
   for (const f of v.files.slice(0, 120)) lines.push(`${f.id} | ${f.name} | ${f.role === 'key' ? 'key' : '-'} | ${(await bank.snippetOf(f.fileId)) || '(none)'}`.slice(0, 300));
-  // 管理员点名的文件（文件名出现在话里）：把 PDF 本身也发给 AI 看（最多 3 个；纯文字模型读不了扫描页，就只用文字）
+  // 管理员点名的文件（文件名出现在话里）：把 PDF 本身也发给 AI 看（最多 3 个；PDF 发送失败时退回只用文件名和文字）
   const mentioned = db.prepare('SELECT * FROM bq_job_files WHERE job_id = ?').all(j.id).filter((f) => msg.toLowerCase().includes(baseOf(f.name).replace(/\.pdf$/i, '').toLowerCase())).slice(0, MAX_PDFS_PER_CHAT);
   const history = v.msgs.slice(-8, -1).map((m) => `${m.who === 'ai' ? 'Assistant' : 'Administrator'}: ${m.text}`).join('\n');
   const user = `<state>\n${lines.join('\n')}\n</state>\n${history ? `<history>\n${history}\n</history>\n` : ''}<administrator_message>\n${msg}\n</administrator_message>`;
@@ -158,7 +158,7 @@ async function chat(j, text, actor) {
     try { done.push(applyAction(j, a)); } catch (e) { skipped.push(`${a && a.op}: ${e.message}`); }
   }
   let reply = String(out.reply || '').trim().slice(0, 1500) || '（AI 没有给出说明）';
-  if (mentioned.length && !sawPdf) reply += '\n（注：这个 AI 模型读不了 PDF 页面图片，只看了文件名和文字；扫描页请直接在表格里改。）';
+  if (mentioned.length && !sawPdf) reply += '\n（注：这次 PDF 没能发给 AI（可能文件太大或服务拒绝），只看了文件名和文字；请直接在表格里改，或稍后重试。）';
   if (done.length) reply += '\n已修改：' + done.join('；');
   if (skipped.length) reply += '\n没能执行：' + skipped.join('；');
   db.prepare('INSERT INTO bq_draft_msgs (job_id, who, text, created_at) VALUES (?, ?, ?, ?)').run(j.id, 'ai', reply, now());

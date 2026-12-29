@@ -627,7 +627,36 @@ if (startVersion < 22) db.exec('PRAGMA user_version = 22');
 if (!db.prepare('PRAGMA table_info(pr_items)').all().some((c) => c.name === 'extra')) db.exec('ALTER TABLE pr_items ADD COLUMN extra INTEGER NOT NULL DEFAULT 0');
 if (!db.prepare('PRAGMA table_info(pr_sessions)').all().some((c) => c.name === 'extra_minutes')) db.exec('ALTER TABLE pr_sessions ADD COLUMN extra_minutes INTEGER NOT NULL DEFAULT 0');
 if (startVersion < 23) db.exec('PRAGMA user_version = 23');
+// 25 = 题库合并：合并任务、查重分组（同文件 / 文字相同 / AI 判断 / 疑似）和成员
+db.exec(`
+CREATE TABLE IF NOT EXISTS bq_merges (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  bank_ids TEXT NOT NULL,                      -- JSON：参与合并的题库
+  status TEXT NOT NULL DEFAULT 'review' CHECK (status IN ('review','done')),
+  new_bank_id INTEGER REFERENCES bq_banks(id) ON DELETE SET NULL,
+  stats TEXT NOT NULL DEFAULT '{}',
+  result TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS bq_merge_groups (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  merge_id INTEGER NOT NULL REFERENCES bq_merges(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('same_file','same_text','ai','suspect')),
+  decision TEXT NOT NULL DEFAULT 'merge' CHECK (decision IN ('merge','keep_all')),
+  keeper INTEGER,
+  reason TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS bq_merge_members (
+  group_id INTEGER NOT NULL REFERENCES bq_merge_groups(id) ON DELETE CASCADE,
+  question_id INTEGER NOT NULL REFERENCES bq_questions(id) ON DELETE CASCADE,
+  PRIMARY KEY (group_id, question_id)
+);
+`);
 if (startVersion < 24) db.exec('PRAGMA user_version = 24');
+if (startVersion < 25) db.exec('PRAGMA user_version = 25');
 
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 

@@ -2812,3 +2812,94 @@ test("每日练习：当天做完后家长可加练 30/60/120 分钟——新题
   expect(today.session.extra).toBe(30);
   await s.admin.dispose();
 });
+
+test("题库合并：查重（文件相同 / AI 判断同年同题号）、互相补全信息、可改处理方式，原题库不动，生成新题库；校验", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const files = require("../server/files");
+  const A = await bankWith(admin), B = await bankWith(admin);
+  const ts = new Date().toISOString();
+  const mkq = (bankId, { year, number, qtype, text, answer = "", rubricText = null, tags = [] }) => {
+    const qf = files.saveBuffer(textPdf(text), "q.pdf", null);
+    const rf = rubricText ? files.saveBuffer(textPdf(rubricText), "r.pdf", null) : null;
+    return Number(gdb.prepare("INSERT INTO bq_questions (bank_id, year, number, qtype, question_file_id, rubric_file_id, tags, answer_key, answer_source, status, source_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'done', 'x.pdf', ?, ?)").run(bankId, year, number, qtype, qf, rf, JSON.stringify(tags), answer, answer ? "admin" : "", ts, ts).lastInsertRowid);
+  };
+  const a1 = mkq(A.id, { year: 2021, number: "1", qtype: "frq", text: "Free response question one about enzymes and rates" });
+  const a2 = mkq(A.id, { year: 2021, number: "2", qtype: "mcq", text: "Multiple choice two (A) x (B) y", answer: "B", tags: ["T1"] });
+  const a3 = mkq(A.id, { year: 2021, number: "3", qtype: "mcq", text: "SAMEQ alpha beta gamma delta (A) a (B) b", answer: "C" });
+  const a5 = mkq(A.id, { year: 2021, number: "5", qtype: "mcq", text: "Question five (A) one (B) two", answer: "A" });
+  const b1 = mkq(B.id, { year: 2021, number: "1", qtype: "frq", text: "Free response question one about enzymes and rates", rubricText: "rubric text one", tags: ["T2"] });
+  const b2 = mkq(B.id, { year: 2021, number: "2", qtype: "mcq", text: "Multiple choice two (A) x (B) y" });
+  const b3 = mkq(B.id, { year: 2021, number: "3", qtype: "mcq", text: "SAMEQ different wording entirely now (A) p (B) q" });
+  const b5 = mkq(B.id, { year: 2021, number: "5", qtype: "mcq", text: "Another fifth question (A) r (B) s", answer: "B" });
+  const b4 = mkq(B.id, { year: 2022, number: "4", qtype: "frq", text: "Unique question four" });
+  // 校验
+  expect((await admin.post("/api/admin/bank/merges", { headers: H, data: { bankIds: [A.id], name: "m" } })).status()).toBe(422);
+  expect((await admin.post("/api/admin/bank/merges", { headers: H, data: { bankIds: [A.id, B.id], name: "" } })).status()).toBe(422);
+  const r = await admin.post("/api/admin/bank/merges", { headers: H, data: { bankIds: [A.id, B.id], name: uid("merged") } });
+  expect(r.status(), await r.text()).toBe(200);
+  let mg = (await r.json()).merge;
+  expect(mg.stats.questions).toBe(9);
+  const kinds = Object.fromEntries(mg.groups.map((g) => [g.members.map((m) => m.number).sort().join("/") + ":" + g.kind, g]));
+  expect(Object.keys(kinds).sort()).toEqual(["1/1:same_file", "2/2:same_file", "3/3:ai"].sort());   // 5 号：AI 说不是同一道题，不算重复；4 号唯一
+  expect(kinds["2/2:same_file"].keeper).toBe(a2);                                                      // 有答案、有知识点的当主版本
+  expect(kinds["1/1:same_file"].keeper).toBe(b1);                                                      // 有评分标准的当主版本
+  // 3 号改成“都保留”
+  const g3 = kinds["3/3:ai"];
+  const pr = await admin.patch(`/api/admin/bank/merges/${mg.id}/groups/${g3.id}`, { headers: H, data: { decision: "keep_all" } });
+  expect(pr.status()).toBe(200);
+  expect((await admin.patch(`/api/admin/bank/merges/${mg.id}/groups/${g3.id}`, { headers: H, data: { keeper: 999999 } })).status()).toBe(422);
+  const ap = await admin.post(`/api/admin/bank/merges/${mg.id}/apply`, { headers: H });
+  expect(ap.status(), await ap.text()).toBe(200);
+  const res = await ap.json();
+  expect(res.stats).toMatchObject({ copied: 7, merged: 2, removed: 2 });                              // 9 道 − 2 道重复 = 7（3 号保留两份）
+  const nq = gdb.prepare("SELECT * FROM bq_questions WHERE bank_id = ? ORDER BY year, number, id").all(res.newBankId);
+  expect(nq.length).toBe(7);
+  const q1 = nq.find((q) => q.number === "1"), q2 = nq.find((q) => q.number === "2");
+  expect(q1.rubric_file_id).toBeTruthy();                                                              // 评分标准保留
+  expect(JSON.parse(q2.tags)).toEqual(["T1"]); expect(q2.answer_key).toBe("B");
+  expect(gdb.prepare("SELECT COUNT(*) AS n FROM bq_questions WHERE bank_id IN (?, ?)").get(A.id, B.id).n).toBe(9);   // 原题库不动
+  expect(gdb.prepare("SELECT 1 FROM bq_banks WHERE id = ?").get(res.newBankId)).toBeTruthy();
+  expect((await admin.post(`/api/admin/bank/merges/${mg.id}/apply`, { headers: H })).status()).toBe(409);        // 不能重复
+  // 删掉原题库后，共用的 PDF 文件还在（新题库在用）
+  expect((await admin.delete(`/api/admin/bank/banks/${A.id}`, { headers: H })).status()).toBe(200);
+  const stillQ = gdb.prepare("SELECT question_file_id FROM bq_questions WHERE bank_id = ?").all(res.newBankId);
+  expect(stillQ.every((x) => gdb.prepare("SELECT 1 FROM files WHERE id = ?").get(x.question_file_id))).toBe(true);
+  // 同名
+  expect((await admin.post("/api/admin/bank/merges", { headers: H, data: { bankIds: [B.id, res.newBankId], name: B.name } })).status()).toBe(409);
+  await admin.dispose();
+});
+
+test("页面：合并题库——选题库、起名、查重、看到重复组、改处理方式、生成新题库；无障碍、窄屏", async ({ page, playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const files = require("../server/files");
+  const A = await bankWith(admin), B = await bankWith(admin);
+  const ts = new Date().toISOString();
+  const mk = (bankId, number, text) => gdb.prepare("INSERT INTO bq_questions (bank_id, year, number, qtype, question_file_id, tags, answer_key, answer_source, status, source_name, created_at, updated_at) VALUES (?, 2021, ?, 'mcq', ?, '[]', 'A', 'admin', 'done', 'x.pdf', ?, ?)").run(bankId, number, files.saveBuffer(textPdf(text), "q.pdf", null), ts, ts);
+  mk(A.id, "1", "Same question text one (A) a (B) b"); mk(A.id, "2", "Only in A (A) a (B) b");
+  mk(B.id, "1", "Same question text one (A) a (B) b"); mk(B.id, "3", "Only in B (A) a (B) b");
+  expect((await page.request.post("/api/login", { headers: H, data: { username: "e2e_admin", password: PASSWORD } })).status()).toBe(200);
+  await page.goto("/admin/bank");
+  await page.click('.tab[data-tab="merge"]');
+  await expect(page.locator("#m-start")).toBeDisabled();
+  await page.locator("#m-banks label", { hasText: A.name }).locator("input").check();
+  await page.locator("#m-banks label", { hasText: B.name }).locator("input").check();
+  await page.fill("#m-name", uid("ui-merged"));
+  await page.click("#m-start");
+  await expect(page.locator("#m-groups .m-group")).toHaveCount(1, { timeout: 20000 });
+  await expect(page.locator("#m-groups .m-group")).toContainText("PDF 文件完全相同");
+  await expect(page.locator("#m-summary")).toContainText("1 组重复");
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.filter((v) => ["serious", "critical"].includes(v.impact))).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1180, height: 820 });
+  page.once("dialog", (d) => d.accept());
+  await page.click("#m-apply");
+  await expect(page.locator("#m-summary")).toContainText("共 3 道题，合并掉 1 道重复题", { timeout: 20000 });
+  await expect(page.locator("#m-apply")).toBeDisabled();
+  await admin.dispose();
+});
