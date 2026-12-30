@@ -35,7 +35,7 @@ const ROLE_FILES = {
   '/assets/js/practice.js': 'student', '/assets/css/practice.css': 'student',
   '/assets/js/supervisor-analysis.js': 'supervisor',
   '/assets/js/supervisor-grading.js': 'supervisor', '/assets/js/bank-result.js': 'supervisor', '/assets/css/supervisor-grading.css': 'supervisor',
-  '/assets/css/admin-bank.css': 'admin', '/assets/js/admin-bank.js': 'admin', '/assets/js/admin-bank-chat.js': 'admin', '/assets/js/admin-bank-merge.js': 'admin',
+  '/assets/css/admin-bank.css': 'admin', '/assets/js/admin-bank.js': 'admin', '/assets/js/admin-bank-chat.js': 'admin', '/assets/js/admin-bank-merge.js': 'admin', '/assets/js/admin-bank-exp.js': 'admin',
   '/assets/css/admin-notes.css': 'admin', '/assets/js/admin-notes.js': 'admin',
   '/assets/css/writing.css': 'student', '/assets/js/writing.js': 'student',
   '/assets/css/writing-home.css': 'student', '/assets/js/writing-home.js': 'student'
@@ -200,6 +200,7 @@ async function handle(req, res) {
 auth.purgeExpiredSessions();
 files.gcFiles(24 * 60);
 attempts.finalizeOverdue();
+require('./bank-exp').seed(); // 经验库：第一次启动时放入初始条目
 require('./bank').resume(); // 题库导入：上次没做完的接着做
 require('./bank-autograde').resume();
 require('./practice').resume(); // 每日练习：没评完的题接着评

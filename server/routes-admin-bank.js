@@ -10,6 +10,7 @@ const zip = require('./zip');
 const bank = require('./bank');
 const draft = require('./bank-draft');
 const merge = require('./bank-merge');
+const exp = require('./bank-exp');
 const daily = require('./daily');
 const analysis = require('./bank-analysis');
 const { httpError, readJson, sendJson } = require('./http');
@@ -56,7 +57,7 @@ function cleanBankFields(body, { partial }) {
 }
 
 function listBanks(res) {
-  sendJson(res, 200, { banks: db.prepare('SELECT * FROM bq_banks ORDER BY name COLLATE NOCASE').all().map(bankView), defaultTags: { 'AP Biology': bank.AP_BIO_TAGS } });
+  sendJson(res, 200, { banks: db.prepare('SELECT * FROM bq_banks WHERE experiment = 0 ORDER BY name COLLATE NOCASE').all().map(bankView), defaultTags: { 'AP Biology': bank.AP_BIO_TAGS } });
 }
 
 async function createBank(req, res, ctx) {
@@ -180,6 +181,85 @@ async function draftUpload(req, res, ctx, bankId) {
   }
   const id = bank.createJob(bankId, tmp, name, ctx.account.username, true);
   sendJson(res, 202, { draft: draft.view(db.prepare('SELECT * FROM bq_jobs WHERE id = ?').get(id)) });
+}
+// ---- 经验库 + 切分实验 ----
+function experimentMetrics(bankId) {
+  const job = db.prepare('SELECT * FROM bq_jobs WHERE bank_id = ? AND draft = 0 ORDER BY id DESC LIMIT 1').get(bankId);
+  const qs = db.prepare('SELECT * FROM bq_questions WHERE bank_id = ?').all(bankId);
+  const files = job ? db.prepare('SELECT role, name FROM bq_job_files WHERE job_id = ?').all(job.id) : [];
+  const flagged = qs.filter((q) => bank.parseArr(q.flags).length).length;
+  const byFlag = {};
+  qs.forEach((q) => bank.parseArr(q.flags).forEach((f) => { byFlag[f] = (byFlag[f] || 0) + 1; }));
+  const mcq = qs.filter((q) => q.qtype === 'mcq');
+  return { status: job ? job.status : '', files: files.length, questions: qs.length, mcqParts: mcq.reduce((n, q) => n + (q.part_count || 1), 0), unmatched: files.filter((f) => f.role === 'unmatched').length, ignored: 0,
+    analyzed: qs.filter((q) => q.status === 'done').length, failed: qs.filter((q) => q.status === 'error').length, flagged, byFlag, useExp: job ? job.use_exp !== 0 : null, jobId: job ? job.id : null, message: job ? job.message : '' };
+}
+function experimentRow(id) {
+  const b = Number.isInteger(id) ? db.prepare('SELECT * FROM bq_banks WHERE id = ? AND experiment = 1').get(id) : null;
+  if (!b) throw httpError(404, 'NOT_FOUND', '没有找到这次实验。');
+  return b;
+}
+async function expRoutes(req, res, ctx, M, pathname) {
+  if (pathname === '/api/admin/bank/experiences') {
+    if (M === 'GET') return sendJson(res, 200, { experiences: exp.list() });
+    if (M === 'POST') return sendJson(res, 200, { experience: exp.create(await readJson(req)) });
+  }
+  if (pathname === '/api/admin/bank/experiences/export' && M === 'GET') {
+    const body = Buffer.from(JSON.stringify(exp.exportAll(), null, 2), 'utf8');
+    res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="focusgo-experiences.json"', 'Content-Length': body.length, 'Cache-Control': 'no-store' });
+    return res.end(body);
+  }
+  if (pathname === '/api/admin/bank/experiences/import' && M === 'POST') { const b = await readJson(req); const r = exp.importAll(b.data, !!b.replace); audit(ctx.account.username, 'bank_exp_import', String(r.total), JSON.stringify(r)); return sendJson(res, 200, r); }
+  let m = /^\/api\/admin\/bank\/experiences\/(\d+)$/.exec(pathname);
+  if (m) {
+    if (M === 'PATCH') return sendJson(res, 200, { experience: exp.update(Number(m[1]), await readJson(req)) });
+    if (M === 'DELETE') { exp.remove(Number(m[1])); return sendJson(res, 200, { ok: true }); }
+  }
+  if (pathname === '/api/admin/bank/experiments') {
+    if (M === 'GET') return sendJson(res, 200, { experiments: db.prepare('SELECT * FROM bq_banks WHERE experiment = 1 ORDER BY id DESC LIMIT 30').all().map((b) => Object.assign({ id: b.id, name: b.name, createdAt: b.created_at }, { metrics: experimentMetrics(b.id) })) });
+    if (M === 'POST') {
+      if (db.prepare("SELECT 1 FROM bq_jobs j JOIN bq_banks b ON b.id = j.bank_id WHERE b.experiment = 1 AND j.status IN ('queued','extracting','organizing','analyzing')").get()) throw httpError(409, 'JOB_RUNNING', '有一次实验还没跑完，请等它完成（或先删掉它）。');
+      const vocab = Number(req.headers['x-vocab-bank']);
+      const vb = Number.isInteger(vocab) && vocab > 0 ? db.prepare('SELECT * FROM bq_banks WHERE id = ?').get(vocab) : null;
+      const useExp = String(req.headers['x-use-exp']) !== '0';
+      const tmp = await receiveZip(req);
+      let name = '';
+      try { name = decodeURIComponent(String(req.headers['x-file-name'] || '')); } catch (e) { name = ''; }
+      name = files.cleanName(name || 'questions.zip').replace(/\.zip$/i, '');
+      try {
+        const entries = zip.listEntries(tmp);
+        if (!entries.some((e) => !e.isDir && /\.(pdf|zip)$/i.test(e.name))) throw new zip.ZipError('NO_PDF', '压缩包里没有找到 PDF 文件。');
+      } catch (e) { fs.unlink(tmp, () => {}); throw httpError(422, (e && e.code) || 'BAD_ZIP', e instanceof zip.ZipError ? e.message : '压缩包无法读取。'); }
+      const stamp = new Date().toISOString().slice(5, 16).replace('T', ' ');
+      const bid = Number(db.prepare('INSERT INTO bq_banks (name, subject, tags, created_by, created_at, experiment) VALUES (?, ?, ?, ?, ?, 1)').run(`实验 ${stamp} ${useExp ? '用经验库' : '不用经验库'} ${name}`.slice(0, 60) + ' #' + crypto.randomBytes(2).toString('hex'), vb ? vb.subject : '', vb ? vb.tags : '[]', ctx.account.username, now()).lastInsertRowid);
+      bank.createJob(bid, tmp, name, ctx.account.username, false, useExp);
+      return sendJson(res, 202, { experiment: { id: bid } });
+    }
+  }
+  m = /^\/api\/admin\/bank\/experiments\/(\d+)$/.exec(pathname);
+  if (m) {
+    const b = experimentRow(Number(m[1]));
+    if (M === 'DELETE') {
+      if (db.prepare("SELECT 1 FROM bq_jobs WHERE bank_id = ? AND status IN ('queued','extracting','organizing','analyzing')").get(b.id)) throw httpError(409, 'JOB_RUNNING', '这次实验还在运行，请等它完成。');
+      const ids = new Set();
+      for (const r of db.prepare('SELECT question_file_id, rubric_file_id FROM bq_questions WHERE bank_id = ?').all(b.id)) { ids.add(r.question_file_id); if (r.rubric_file_id) ids.add(r.rubric_file_id); }
+      for (const r of db.prepare('SELECT file_id FROM bq_job_files WHERE job_id IN (SELECT id FROM bq_jobs WHERE bank_id = ?)').all(b.id)) ids.add(r.file_id);
+      db.prepare('DELETE FROM bq_questions WHERE bank_id = ?').run(b.id);
+      db.prepare('DELETE FROM bq_banks WHERE id = ?').run(b.id);
+      files.deleteIfUnreferenced([...ids]);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (M === 'GET') {
+      const mt = experimentMetrics(b.id);
+      const jobFiles = mt.jobId ? db.prepare('SELECT * FROM bq_job_files WHERE job_id = ?').all(mt.jobId) : [];
+      const names = new Map(jobFiles.map((f) => [f.file_id, f.name]));
+      const qs = db.prepare('SELECT * FROM bq_questions WHERE bank_id = ? ORDER BY year, CAST(number AS INTEGER), id').all(b.id).map((q) => { const v = bank.questionView(q); return { id: q.id, file: names.get(q.question_file_id) || q.source_name, year: v.year, number: v.number, type: v.type, parts: v.partCount, answers: v.answers, flags: v.flags, status: v.status, rubric: q.rubric_file_id ? (names.get(q.rubric_file_id) || '有') : '' }; });
+      const job = mt.jobId ? db.prepare('SELECT diag FROM bq_jobs WHERE id = ?').get(mt.jobId) : null;
+      const dg = job ? jparse(job.diag) : {};
+      return sendJson(res, 200, { experiment: { id: b.id, name: b.name, createdAt: b.created_at, metrics: mt, questions: qs, unmatched: jobFiles.filter((f) => f.role === 'unmatched').map((f) => f.name).sort(bank.naturalSort), experience: dg.experience || null, ruleHits: dg.ruleHits || [] } });
+    }
+  }
+  return false;
 }
 async function draftRoutes(req, res, ctx, M, pathname) {
   let m = /^\/api\/admin\/bank\/banks\/(\d+)\/drafts$/.exec(pathname);
@@ -426,6 +506,14 @@ function diagnostics(res, ctx, bankId, quiet) {
     P(`- 来源文件：${job.source_name}　状态：${job.status}　创建：${job.created_at}　结束：${job.finished_at || '—'}`);
     P(`- 说明：${job.message || '（无）'}`);
     if (dg.ai) P(`- 实际使用：${dg.ai.provider} / ${dg.ai.model}`);
+    if (dg.experience) {
+      const ex = dg.experience, byId = new Map(db.prepare('SELECT id, title, kind, updated_at FROM bq_experiences').all().map((r) => [r.id, r]));
+      P(`- 经验库：${ex.used ? '使用' : '没有使用'}`);
+      if (ex.used) {
+        for (const id of ex.hints || []) P(`  - 提示 #${id} ${(byId.get(id) || {}).title || '（已删除）'}（更新于 ${(byId.get(id) || {}).updated_at || '—'}）`);
+        for (const id of ex.rules || []) P(`  - 文件名规则 #${id} ${(byId.get(id) || {}).title || '（已删除）'}${(dg.ruleHits || []).includes(id) ? '　**这次命中了**' : ''}（更新于 ${(byId.get(id) || {}).updated_at || '—'}）`);
+      }
+    }
     P();
     if (dg.extract) {
       const e = dg.extract;
@@ -631,6 +719,7 @@ module.exports = async function adminBankApi(req, res, pathname, ctx) {
   if (m && M === 'GET') return packageBank(req, res, ctx, Number(m[1]), url);
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/analysis(\/export)?$/.exec(pathname);
   if (m && M === 'GET') return m[2] ? analysisExport(res, ctx, Number(m[1])) : analysisJson(res, Number(m[1]));
+  if (/^\/api\/admin\/bank\/(experiences|experiments)/.test(pathname)) { const r = await expRoutes(req, res, ctx, M, pathname); if (r !== false) return; }
   if (/^\/api\/admin\/bank\/(banks\/\d+\/drafts|drafts\/)/.test(pathname)) { const r = await draftRoutes(req, res, ctx, M, pathname); if (r !== false) return; }
   if (pathname === '/api/admin/bank/merges' && M === 'POST') { const b = await readJson(req); return sendJson(res, 200, { merge: await merge.create(Array.isArray(b.bankIds) ? b.bankIds : [], b.name, ctx.account.username) }); }
   m = /^\/api\/admin\/bank\/merges\/(\d+)(?:\/(apply|groups\/(\d+)))?$/.exec(pathname);

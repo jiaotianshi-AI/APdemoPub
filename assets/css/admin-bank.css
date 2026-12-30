@@ -98,3 +98,11 @@ dialog textarea { padding: 10px 12px; border: 1px solid #94a3b8; border-radius: 
 .m-group { border: 1px solid var(--c-border); border-radius: 12px; padding: 8px 12px; margin: 8px 0; }
 .m-member { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; min-height: 44px; }
 .m-group select { min-height: 44px; max-width: 100%; margin-top: 6px; }
+
+/* ---------- 经验库 / 切分实验 ---------- */
+.x-form { border: 1px solid var(--c-border); border-radius: 12px; padding: 8px 12px; margin: 8px 0; }
+.x-form textarea { width: 100%; box-sizing: border-box; font: inherit; padding: 8px; }
+.x-body { max-width: 560px; white-space: pre-wrap; word-break: break-word; font-size: 0.9em; }
+.x-replace { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+.lab-list { list-style: none; padding: 0; margin: 0 0 12px; }
+.lab-item { border: 1px solid var(--c-border); border-radius: 12px; padding: 8px 12px; margin: 8px 0; }

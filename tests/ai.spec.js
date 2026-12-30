@@ -2903,3 +2903,124 @@ test("页面：合并题库——选题库、起名、查重、看到重复组�
   await expect(page.locator("#m-apply")).toBeDisabled();
   await admin.dispose();
 });
+
+test("经验库：初始条目、增删改停用、规则校验、导出导入；停用规则后兜底建题不再发生，启用后又恢复；权限", async ({ playwright, baseURL, request }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  await resetMock(request);
+  const list = async () => (await (await admin.get("/api/admin/bank/experiences")).json()).experiences;
+  const all = await list();
+  expect(all.some((x) => x.source === "seed" && x.kind === "rule")).toBe(true);
+  // 校验
+  const bad = (data) => admin.post("/api/admin/bank/experiences", { headers: H, data });
+  expect((await bad({ title: "", kind: "hint", body: "x" })).status()).toBe(422);
+  expect((await bad({ title: "t", kind: "rule", body: "not json" })).status()).toBe(422);
+  expect((await bad({ title: "t", kind: "rule", body: JSON.stringify({ pattern: "(a+)+$", type: "mcq" }) })).status()).toBe(422);
+  expect((await bad({ title: "t", kind: "rule", body: JSON.stringify({ pattern: "([", type: "mcq" }) })).status()).toBe(422);
+  expect((await bad({ title: "t", kind: "rule", body: JSON.stringify({ pattern: "^A$", type: "x" }) })).status()).toBe(422);
+  // 增改
+  const t = uid("exp");
+  const r = await bad({ title: t, kind: "hint", stage: "analyze", body: "Hello hint." });
+  expect(r.status()).toBe(200);
+  const id = (await r.json()).experience.id;
+  expect((await admin.patch(`/api/admin/bank/experiences/${id}`, { headers: H, data: { enabled: false, note: "n" } })).status()).toBe(200);
+  expect((await list()).find((x) => x.id === id)).toMatchObject({ enabled: false, note: "n" });
+  expect((await admin.patch(`/api/admin/bank/experiences/${id}`, { headers: H, data: { stage: "nope" } })).status()).toBe(422);
+  // 提示会进 AI 的 system（只有启用时）
+  await admin.patch(`/api/admin/bank/experiences/${id}`, { headers: H, data: { enabled: true, body: "UNIQUE_HINT_MARK for analyze." } });
+  const b = await bankWith(admin);
+  await resetMock(request);
+  await importZip(admin, b.id, makeZip([{ name: "2021_Q1.pdf", data: textPdf("frq one 1. blah blah blah") }, { name: "2021_Q1_scoring.pdf", data: textPdf("rubric one blah blah blah") }]));
+  expect((await waitJob(admin, b.id)).status).toBe("done");
+  expect(JSON.stringify(await reqs(request))).toContain("UNIQUE_HINT_MARK");
+  // 停用 MC / FRQ 规则 → 不再兜底
+  const rules = (await list()).filter((x) => x.kind === "rule" && x.enabled);
+  for (const x of rules) await admin.patch(`/api/admin/bank/experiences/${x.id}`, { headers: H, data: { enabled: false } });
+  const b2 = await bankWith(admin);
+  await importZip(admin, b2.id, makeZip([{ name: "BADORGANIZE/2024-MC/MC-Q09.pdf", data: textPdf("BADORGANIZE 9. b (A) x") }]));
+  const j2 = await waitJob(admin, b2.id);
+  expect((await bankQs(admin, b2.id)).length).toBe(0);
+  expect(j2.unmatched.join("|")).toContain("MC-Q09");
+  for (const x of rules) await admin.patch(`/api/admin/bank/experiences/${x.id}`, { headers: H, data: { enabled: true } });
+  const b3 = await bankWith(admin);
+  await importZip(admin, b3.id, makeZip([{ name: "BADORGANIZE/2024-MC/MC-Q09.pdf", data: textPdf("BADORGANIZE 9. b (A) x") }]));
+  await waitJob(admin, b3.id);
+  expect((await bankQs(admin, b3.id)).length).toBe(1);
+  // 导出 / 导入
+  const ex = await (await admin.get("/api/admin/bank/experiences/export")).json();
+  expect(ex.experiences.length).toBeGreaterThan(5);
+  const imp = await admin.post("/api/admin/bank/experiences/import", { headers: H, data: { data: { experiences: [{ title: t, kind: "hint", stage: "chat", body: "Changed." }, { title: uid("new"), kind: "hint", body: "Fresh." }] } } });
+  expect(await imp.json()).toMatchObject({ added: 1, updated: 1 });
+  expect((await admin.post("/api/admin/bank/experiences/import", { headers: H, data: { data: { nope: 1 } } })).status()).toBe(422);
+  expect((await admin.delete(`/api/admin/bank/experiences/${id}`, { headers: H })).status()).toBe(200);
+  expect((await admin.delete(`/api/admin/bank/experiences/${id}`, { headers: H })).status()).toBe(404);
+  expect((await request.get("/api/admin/bank/experiences")).status()).toBe(403);
+  await admin.dispose();
+});
+
+test("切分实验：上传 zip → 隐藏题库里切分（用/不用经验库对比）→ 看指标、诊断报告里有经验库信息 → 不出现在题库列表 → 删除", async ({ playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  const zipBuf = makeZip([{ name: "BADORGANIZE/2024-MC/MC-Q09.pdf", data: textPdf("BADORGANIZE 9. b (A) x") }, { name: "BADORGANIZE/2024-FRQ/FRQ-Q01.pdf", data: textPdf("BADORGANIZE frq") }]);
+  const run = async (useExp) => {
+    const r = await admin.post("/api/admin/bank/experiments", { headers: { ...H, "Content-Type": "application/zip", "X-File-Name": encodeURIComponent("lab.zip"), "X-Use-Exp": useExp ? "1" : "0" }, data: zipBuf });
+    expect(r.status(), await r.text()).toBe(202);
+    const id = (await r.json()).experiment.id;
+    for (let i = 0; i < 60; i++) { const d = (await (await admin.get(`/api/admin/bank/experiments/${id}`)).json()).experiment; if (["done", "error"].includes(d.metrics.status)) return d; await new Promise((s) => setTimeout(s, 300)); }
+    throw new Error("实验没跑完");
+  };
+  const a = await run(true);
+  expect(a.metrics).toMatchObject({ questions: 2, unmatched: 0, useExp: true });
+  expect(a.ruleHits.length).toBeGreaterThan(0);
+  const b = await run(false);
+  expect(b.metrics).toMatchObject({ questions: 0, unmatched: 2, useExp: false });
+  const rep = await (await admin.get(`/api/admin/bank/banks/${a.id}/diagnostics`)).text();
+  expect(rep).toContain("经验库：使用");
+  expect(rep).toContain("这次命中了");
+  expect((await (await admin.get(`/api/admin/bank/banks/${b.id}/diagnostics`)).text())).toContain("经验库：没有使用");
+  const banks = (await (await admin.get("/api/admin/bank/banks")).json()).banks;
+  expect(banks.some((x) => x.id === a.id || x.id === b.id)).toBe(false);
+  const ls = (await (await admin.get("/api/admin/bank/experiments")).json()).experiments;
+  expect(ls.some((x) => x.id === a.id)).toBe(true);
+  expect((await admin.delete(`/api/admin/bank/experiments/${a.id}`, { headers: H })).status()).toBe(200);
+  expect((await admin.delete(`/api/admin/bank/experiments/${b.id}`, { headers: H })).status()).toBe(200);
+  expect((await admin.get(`/api/admin/bank/experiments/${a.id}`)).status()).toBe(404);
+  expect((await admin.post("/api/admin/bank/experiments", { headers: { ...H, "Content-Type": "application/zip", "X-File-Name": "x.zip" }, data: Buffer.from("junk") })).status()).toBe(422);
+  await admin.dispose();
+});
+
+test("页面：经验库增改停用 + 切分实验上传、看结果；无障碍、窄屏", async ({ page, playwright, baseURL }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  await configure(admin);
+  expect((await page.request.post("/api/login", { headers: H, data: { username: "e2e_admin", password: PASSWORD } })).status()).toBe(200);
+  await page.goto("/admin/bank");
+  await page.click('.tab[data-tab="exp"]');
+  await expect(page.locator("#x-table tbody tr").first()).toBeVisible();
+  await page.click("#x-new");
+  const t = uid("页面经验");
+  await page.fill("#x-title", t); await page.fill("#x-body", "A page hint."); await page.click("#x-save");
+  const row = page.locator("#x-table tbody tr", { hasText: t });
+  await expect(row).toBeVisible();
+  await row.locator('input[type="checkbox"]').uncheck();
+  await expect(row).toHaveClass(/c-skipped/);
+  page.once("dialog", (d) => d.accept());
+  await row.getByRole("button", { name: /^删除/ }).click();
+  await expect(row).toHaveCount(0);
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.filter((v) => ["serious", "critical"].includes(v.impact))).toEqual([]);
+  await page.click('.tab[data-tab="lab"]');
+  await page.setInputFiles("#lab-zip", { name: "lab.zip", mimeType: "application/zip", buffer: makeZip([{ name: "BADORGANIZE/2024-MC/MC-Q09.pdf", data: textPdf("BADORGANIZE 9. b (A) x") }]) });
+  await page.click("#lab-start");
+  const item = page.locator("#lab-list .lab-item").first();
+  await expect(item).toContainText("识别出 1 道题", { timeout: 30000 });
+  await item.getByRole("button", { name: "看结果" }).click();
+  await expect(page.locator("#lab-detail table")).toContainText("选择题");
+  const axe2 = await new AxeBuilder({ page }).analyze();
+  expect(axe2.violations.filter((v) => ["serious", "critical"].includes(v.impact))).toEqual([]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  page.once("dialog", (d) => d.accept());
+  await item.getByRole("button", { name: "删除" }).click();
+  await expect(page.locator("#lab-list .lab-item")).toHaveCount(0);
+  await admin.dispose();
+});

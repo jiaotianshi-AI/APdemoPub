@@ -29,7 +29,7 @@ const bankRow = (id) => { const b = Number.isInteger(id) ? db.prepare('SELECT * 
 const usable = (id) => { const q = Number.isInteger(id) ? db.prepare("SELECT * FROM bq_questions WHERE id = ? AND enabled = 1 AND status = 'done'").get(id) : null; if (!q) throw httpError(404, 'NOT_FOUND', '没有这道题。'); return q; };
 
 function listBanks(res) {
-  const rows = db.prepare("SELECT b.*, (SELECT COUNT(*) FROM bq_questions q WHERE q.bank_id = b.id AND q.enabled = 1 AND q.status = 'done') AS n FROM bq_banks b ORDER BY b.name COLLATE NOCASE").all();
+  const rows = db.prepare("SELECT b.*, (SELECT COUNT(*) FROM bq_questions q WHERE q.bank_id = b.id AND q.enabled = 1 AND q.status = 'done') AS n FROM bq_banks b WHERE b.experiment = 0 ORDER BY b.name COLLATE NOCASE").all();
   sendJson(res, 200, { banks: rows.map((b) => ({ id: b.id, name: b.name, subject: b.subject, count: b.n, tags: bank.parseArr(b.tags) })) });
 }
 

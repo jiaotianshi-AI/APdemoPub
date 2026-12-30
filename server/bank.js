@@ -7,6 +7,7 @@ const { db, audit } = require('./db');
 const config = require('./config');
 const files = require('./files');
 const ai = require('./ai');
+const exp = require('./bank-exp');
 const zip = require('./zip');
 const daily = require('./daily');
 
@@ -81,8 +82,8 @@ function questionView(r) {
 /* ---------- 导入任务 ---------- */
 const zipPathFor = (jobId) => path.join(config.uploadDir, `import-${jobId}.zip`);
 
-function createJob(bankId, tmpZipPath, sourceName, actor, draft) {
-  const id = Number(db.prepare('INSERT INTO bq_jobs (bank_id, created_by, source_name, status, draft, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(bankId, actor, String(sourceName).slice(0, 200), 'queued', draft ? 1 : 0, now()).lastInsertRowid);
+function createJob(bankId, tmpZipPath, sourceName, actor, draft, useExp) {
+  const id = Number(db.prepare('INSERT INTO bq_jobs (bank_id, created_by, source_name, status, draft, use_exp, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(bankId, actor, String(sourceName).slice(0, 200), 'queued', draft ? 1 : 0, useExp === false ? 0 : 1, now()).lastInsertRowid);
   fs.renameSync(tmpZipPath, zipPathFor(id));
   audit(actor, 'bank_import', String(bankId), `job #${id}`);
   kick();
@@ -247,6 +248,11 @@ async function organizeJob(job) {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`);
   const setRole = db.prepare('UPDATE bq_job_files SET role = ?, year = ? WHERE id = ?');
   const draft = !!job.draft;
+  const useExp = job.use_exp !== 0;
+  const orgExp = useExp ? exp.promptBlock('organize', bank.subject || bank.name) : { text: '', ids: [] };
+  const fileRules = useExp ? exp.rules(bank.subject || bank.name) : [];
+  jobDiag(job.id, { experience: { used: useExp, hints: orgExp.ids, rules: fileRules.map((r) => r.id) } });
+  const ruleHits = new Set();
   // 建题：普通导入直接建题；对话导入只记一条“草稿条目”，等管理员确认后再合并入库
   const emit = (f, rubricRow, year, number, qtype, src) => {
     if (draft) db.prepare('INSERT INTO bq_draft_items (job_id, qfile, rfile, year, number, qtype, src) VALUES (?, ?, ?, ?, ?, ?, ?)').run(job.id, f.id, rubricRow ? rubricRow.id : null, year, number, qtype, src);
@@ -261,7 +267,7 @@ async function organizeJob(job) {
       const rec = { chunk: start / ORGANIZE_CHUNK + 1, files: chunk.length, emptySnippets: lines.filter((l) => l.endsWith('| text: (none)')).length, lines: lines.map((l) => l.slice(0, 260)) };
       let r;
       try {
-        r = await withRetry(() => ai.askJson(cfg, { system: ORGANIZE_SYSTEM(bank.subject || bank.name), user: '<zip_files>\n' + lines.join('\n') + '\n</zip_files>', schema: ORGANIZE_SCHEMA, maxTokens: 8000 }), stats);
+        r = await withRetry(() => ai.askJson(cfg, { system: ORGANIZE_SYSTEM(bank.subject || bank.name) + orgExp.text, user: '<zip_files>\n' + lines.join('\n') + '\n</zip_files>', schema: ORGANIZE_SCHEMA, maxTokens: 8000 }), stats);
       } catch (e) {
         const org = (() => { try { return JSON.parse(db.prepare('SELECT diag FROM bq_jobs WHERE id = ?').get(job.id).diag).organize || []; } catch (x) { return []; } })();
         jobDiag(job.id, { organize: org.concat([Object.assign(rec, { ms: Date.now() - t0, retries: stats.retries, error: `${e && e.code ? e.code + ': ' : ''}${e && e.message}` })]) });
@@ -293,35 +299,35 @@ async function organizeJob(job) {
         setRole.run('key', Number.isInteger(k.year) && k.year >= 1990 ? k.year : 0, chunk[k.file_index].id);
         db.prepare('UPDATE bq_job_files SET key_for = ? WHERE id = ?').run(['mcq', 'frq', 'both'].includes(k.for_type) ? k.for_type : 'mcq', chunk[k.file_index].id);
       }
-      // 兜底：AI 没认出来、但文件名明确是选择题（如 2024-MC-…/MC-Q04-Q08.pdf）的，由程序直接建题，不再丢进“没配上”
-      for (let i = 0; i < chunk.length; i++) {
+      // 经验库里的“文件名规则”：AI 没认出来、但文件名符合规则的，由程序直接建题（并配评分标准）
+      for (let i = 0; i < chunk.length && fileRules.length; i++) {
         if (used.has(i)) continue;
-        const f = chunk[i], base = f.name.split('/').pop().replace(/\.pdf$/i, '');
-        const m = /^(?:MC|MCQ)[-_ ]?Q?(\d{1,3})(?:\s*[-–_]\s*Q?(\d{1,3}))?$/i.exec(base);
-        const fm = /^FRQ[-_ ]?Q?0*(\d{1,2})$/i.exec(base);
-        if (!(m || fm) || !/\.pdf$/i.test(f.name)) continue;
+        const f = chunk[i];
+        if (!/\.pdf$/i.test(f.name)) continue;
+        const base = f.name.split('/').pop().replace(/\.pdf$/i, '').slice(0, 200);
+        const rule = fileRules.find((r) => r.re.test(base));
+        if (!rule) continue;
+        const m = rule.re.exec(base);
         const ym = /(?:^|[^0-9])((?:19|20)\d\d)(?!\d)/.exec(f.name);
-        if (fm) {   // FRQ：同年份文件夹里名字是 SG-Q数字 / 评分标准 的文件就是它的评分标准（没有就不配）
-          const y = ym ? ym[1] : null, num = Number(fm[1]);
-          const ri = chunk.findIndex((x, k) => k !== i && !used.has(k) && y && x.name.includes(y) && new RegExp('(?:^|/)(?:SG|scoring)[-_ ]?Q?0*' + num + '\\.pdf$', 'i').test(x.name));
-          const rb = ri >= 0 ? chunk[ri] : null;
-          if (rb) { used.add(ri); setRole.run('rubric', null, rb.id); }
-          if (rb) setRole.run('rubric', null, rb.id);
-          used.add(i); setRole.run('question', null, f.id);
-          emit(f, rb, ym ? Number(ym[1]) : null, String(num), 'frq', 'program');
-          continue;
+        const a1 = m && m[1] ? Number(m[1]) : null, b1 = m && m[2] ? Number(m[2]) : null;
+        const number = a1 === null ? '' : (rule.type === 'mcq' && b1 && b1 > a1 && b1 - a1 < 30 ? `${a1}-${b1}` : String(a1));
+        let rb = null;
+        if (rule.rubric && a1 !== null) {
+          const y = ym ? ym[1] : null;
+          let rx = null; try { rx = new RegExp(rule.rubric.replace('{n}', String(a1)), 'i'); } catch (e) { rx = null; }
+          const ri = rx ? chunk.findIndex((x, k) => k !== i && !used.has(k) && (!y || x.name.includes(y)) && rx.test(x.name)) : -1;
+          if (ri >= 0) { rb = chunk[ri]; used.add(ri); setRole.run('rubric', null, rb.id); }
         }
-        const a = Number(m[1]), b = m[2] ? Number(m[2]) : null;
-        const number = b && b > a && b - a < 30 ? `${a}-${b}` : String(a);
-        used.add(i);
-        setRole.run('question', null, f.id);
-        emit(f, null, ym ? Number(ym[1]) : null, number, 'mcq', 'program');
+        used.add(i); setRole.run('question', null, f.id); ruleHits.add(rule.id);
+        emit(f, rb, ym ? Number(ym[1]) : null, number, rule.type, 'program');
       }
       for (let i = 0; i < chunk.length; i++) if (!used.has(i)) setRole.run('unmatched', null, chunk[i].id);
     }
   } catch (e) {
     return failJob(job, e instanceof ai.AiError ? e.message : 'AI 整理文件时出错了，请稍后重试。');
   }
+  if (ruleHits.size) { exp.hit([...ruleHits]); jobDiag(job.id, { ruleHits: [...ruleHits] }); }
+  if (orgExp.ids.length) exp.hit(orgExp.ids);
   if (draft) {
     const k = db.prepare('SELECT COUNT(*) AS n FROM bq_draft_items WHERE job_id = ?').get(job.id).n;
     db.prepare("UPDATE bq_jobs SET status = 'done', draft_state = 'review', message = TRIM(message || ' ' || ?), finished_at = ? WHERE id = ?").run(`AI 初步识别出 ${k} 道题，请在对话里检查。`, now(), job.id);
@@ -419,6 +425,9 @@ async function analyzeQuestion(id) {
       const k = keys.find((x) => q.year && x.year === q.year) || keys.find((x) => !x.year);
       if (k) rubricId = k.file_id;
     }
+    const jobRow = q.job_id ? db.prepare('SELECT use_exp FROM bq_jobs WHERE id = ?').get(q.job_id) : null;
+    const anaExp = !jobRow || jobRow.use_exp !== 0 ? exp.promptBlock('analyze', bank.subject || bank.name) : { text: '', ids: [] };
+    dg.experience = anaExp.ids;
     const pdfs = [{ label: 'Question', buf: rd(q.question_file_id) }];
     extraFiles(id, 'question').forEach((fid, i) => pdfs.push({ label: `Question (continued ${i + 1})`, buf: rd(fid) }));
     if (rubricId) pdfs.push({ label: 'Scoring guideline or answer key', buf: rd(rubricId) });
@@ -430,7 +439,7 @@ async function analyzeQuestion(id) {
     dg.sent = pdfs.map((p) => ({ label: p.label, bytes: p.buf.length }));
     dg.answerKeyFromJob = !q.rubric_file_id && !!rubricId;
     try {
-      r = await withRetry(() => ai.askJsonPdf(cfg, { system: ANALYZE_SYSTEM(bank.subject || bank.name), user, pdfs, schema: ANALYZE_SCHEMA, maxTokens: 2000 }), stats);
+      r = await withRetry(() => ai.askJsonPdf(cfg, { system: ANALYZE_SYSTEM(bank.subject || bank.name) + anaExp.text, user, pdfs, schema: ANALYZE_SCHEMA, maxTokens: 2000 }), stats);
     } catch (e) {
       dg.ms = Date.now() - t0; dg.retries = stats.retries; dg.errorCode = e && e.code; if (e && e.rawText) dg.raw = e.rawText;
       return fail(e instanceof ai.AiError ? e.message : 'AI 分析出错了，请稍后重试。');

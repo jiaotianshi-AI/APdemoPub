@@ -190,7 +190,7 @@ function overview(res, stu) {
   const today = daily.localParts(stu.timezone, new Date()).day;
   const ws = practice.weekStartOf(today);
   const done = practice.doneIds(stu.id);
-  const banks = db.prepare('SELECT * FROM bq_banks ORDER BY name').all().map((b) => {
+  const banks = db.prepare('SELECT * FROM bq_banks WHERE experiment = 0 ORDER BY name').all().map((b) => {
     const rows = db.prepare("SELECT id, qtype FROM bq_questions WHERE bank_id = ? AND enabled = 1 AND status = 'done'").all(b.id);
     return { id: b.id, name: b.name, subject: b.subject || '', total: rows.length, remaining: rows.filter((r) => !done.has(r.id)).length };
   });

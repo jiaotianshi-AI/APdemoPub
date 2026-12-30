@@ -656,7 +656,27 @@ CREATE TABLE IF NOT EXISTS bq_merge_members (
 );
 `);
 if (startVersion < 24) db.exec('PRAGMA user_version = 24');
+// 26 = 经验库（切分题库时的问题和办法）；切分实验用的隐藏题库（bq_banks.experiment）；导入是否使用经验库（bq_jobs.use_exp）
+db.exec(`
+CREATE TABLE IF NOT EXISTS bq_experiences (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('hint','rule')),
+  stage TEXT NOT NULL DEFAULT 'all' CHECK (stage IN ('all','organize','analyze','chat')),
+  subject TEXT NOT NULL DEFAULT '',            -- 空 = 所有科目
+  body TEXT NOT NULL,                          -- hint：英文提示；rule：JSON 规则
+  enabled INTEGER NOT NULL DEFAULT 1,
+  source TEXT NOT NULL DEFAULT 'admin',        -- seed | admin | import | experiment
+  note TEXT NOT NULL DEFAULT '',
+  hits INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+`);
+if (!db.prepare('PRAGMA table_info(bq_banks)').all().some((c) => c.name === 'experiment')) db.exec('ALTER TABLE bq_banks ADD COLUMN experiment INTEGER NOT NULL DEFAULT 0');
+if (!db.prepare('PRAGMA table_info(bq_jobs)').all().some((c) => c.name === 'use_exp')) db.exec('ALTER TABLE bq_jobs ADD COLUMN use_exp INTEGER NOT NULL DEFAULT 1');
 if (startVersion < 25) db.exec('PRAGMA user_version = 25');
+if (startVersion < 26) db.exec('PRAGMA user_version = 26');
 
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 

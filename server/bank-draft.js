@@ -6,6 +6,7 @@ const { db, audit, transaction } = require('./db');
 const files = require('./files');
 const bank = require('./bank');
 const ai = require('./ai');
+const exp = require('./bank-exp');
 const daily = require('./daily');
 const { httpError } = require('./http');
 
@@ -138,17 +139,18 @@ async function chat(j, text, actor) {
   const mentioned = db.prepare('SELECT * FROM bq_job_files WHERE job_id = ?').all(j.id).filter((f) => msg.toLowerCase().includes(baseOf(f.name).replace(/\.pdf$/i, '').toLowerCase())).slice(0, MAX_PDFS_PER_CHAT);
   const history = v.msgs.slice(-8, -1).map((m) => `${m.who === 'ai' ? 'Assistant' : 'Administrator'}: ${m.text}`).join('\n');
   const user = `<state>\n${lines.join('\n')}\n</state>\n${history ? `<history>\n${history}\n</history>\n` : ''}<administrator_message>\n${msg}\n</administrator_message>`;
+  const chatExp = j.use_exp !== 0 ? exp.promptBlock('chat', bk.subject || bk.name).text : '';
   const stats = { retries: 0 };
   let r, sawPdf = false;
   try {
     if (mentioned.length) {
       try {
         const pdfs = mentioned.map((f) => ({ label: `File ${f.id}: ${baseOf(f.name)}`, buf: fs.readFileSync(files.pathFor(db.prepare('SELECT stored_name FROM files WHERE id = ?').get(f.file_id).stored_name)) }));
-        r = await bank.withRetry(() => ai.askJsonPdf(cfg, { system: CHAT_SYSTEM(bk.subject || bk.name), user, pdfs, schema: CHAT_SCHEMA, maxTokens: 2000 }), stats);
+        r = await bank.withRetry(() => ai.askJsonPdf(cfg, { system: CHAT_SYSTEM(bk.subject || bk.name) + chatExp, user, pdfs, schema: CHAT_SCHEMA, maxTokens: 2000 }), stats);
         sawPdf = true;
       } catch (e) { r = null; }
     }
-    if (!r) r = await bank.withRetry(() => ai.askJson(cfg, { system: CHAT_SYSTEM(bk.subject || bk.name), user, schema: CHAT_SCHEMA, maxTokens: 2000 }), stats);
+    if (!r) r = await bank.withRetry(() => ai.askJson(cfg, { system: CHAT_SYSTEM(bk.subject || bk.name) + chatExp, user, schema: CHAT_SCHEMA, maxTokens: 2000 }), stats);
   } catch (e) {
     db.prepare('DELETE FROM bq_draft_msgs WHERE job_id = ? AND id = (SELECT MAX(id) FROM bq_draft_msgs WHERE job_id = ?)').run(j.id, j.id);
     throw httpError(502, 'AI_FAILED', e instanceof ai.AiError ? e.message : 'AI 处理出错了，请稍后重试。');
