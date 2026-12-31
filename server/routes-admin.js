@@ -56,7 +56,7 @@ function loadLinks() {
 
 function getManaged(idText) {
   const id = Number(idText);
-  const row = Number.isInteger(id) ? db.prepare("SELECT * FROM accounts WHERE id = ? AND type != 'admin'").get(id) : null;
+  const row = Number.isInteger(id) ? db.prepare("SELECT * FROM accounts WHERE id = ? AND type != 'admin' AND lab = 0").get(id) : null;
   if (!row) throw httpError(404, 'NOT_FOUND', '没有这个账号。');
   return row;
 }
@@ -77,7 +77,7 @@ function cleanIds(value, targetType) {
     if (!Number.isInteger(v) || v <= 0) throw httpError(422, 'INVALID_LINKS', '关联列表格式不正确。');
     if (!ids.includes(v)) ids.push(v);
   }
-  const check = db.prepare('SELECT type FROM accounts WHERE id = ?');
+  const check = db.prepare('SELECT type FROM accounts WHERE id = ? AND lab = 0');
   for (const id of ids) {
     const row = check.get(id);
     if (!row || row.type !== targetType) throw httpError(422, 'INVALID_LINKS', '关联的账号不存在或类型不对。');
@@ -94,8 +94,8 @@ async function listAccounts(req, res, url) {
   const type = url.searchParams.get('type');
   if (type && !MANAGED_TYPES.includes(type)) throw httpError(422, 'INVALID_TYPE', '账号类型不正确。');
   const rows = type
-    ? db.prepare('SELECT * FROM accounts WHERE type = ? ORDER BY id').all(type)
-    : db.prepare("SELECT * FROM accounts WHERE type != 'admin' ORDER BY id").all();
+    ? db.prepare('SELECT * FROM accounts WHERE type = ? AND lab = 0 ORDER BY id').all(type)
+    : db.prepare("SELECT * FROM accounts WHERE type != 'admin' AND lab = 0 ORDER BY id").all();
   const links = loadLinks();
   sendJson(res, 200, { accounts: rows.map((r) => serialize(r, links)), timezones: tzs.publicList(), defaultTimezone: tzs.DEFAULT_TZ, subjects: subjects.list(), grades: grades.LIST });
 }

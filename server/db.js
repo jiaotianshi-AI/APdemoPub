@@ -676,7 +676,10 @@ CREATE TABLE IF NOT EXISTS bq_experiences (
 if (!db.prepare('PRAGMA table_info(bq_banks)').all().some((c) => c.name === 'experiment')) db.exec('ALTER TABLE bq_banks ADD COLUMN experiment INTEGER NOT NULL DEFAULT 0');
 if (!db.prepare('PRAGMA table_info(bq_jobs)').all().some((c) => c.name === 'use_exp')) db.exec('ALTER TABLE bq_jobs ADD COLUMN use_exp INTEGER NOT NULL DEFAULT 1');
 if (startVersion < 25) db.exec('PRAGMA user_version = 25');
+// 27 = 实验账号：accounts.lab = 1 的账号（库里类型仍是 support，程序里当作 'lab' 角色），只能进切分实验页
+if (!db.prepare('PRAGMA table_info(accounts)').all().some((c) => c.name === 'lab')) db.exec('ALTER TABLE accounts ADD COLUMN lab INTEGER NOT NULL DEFAULT 0');
 if (startVersion < 26) db.exec('PRAGMA user_version = 26');
+if (startVersion < 27) db.exec('PRAGMA user_version = 27');
 
  // 2 = 加入每题回答 PDF 与评分；3 = 加入每题权重（都只是新增表，不改旧数据）
 

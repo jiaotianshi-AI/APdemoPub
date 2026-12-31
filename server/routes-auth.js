@@ -6,7 +6,7 @@ const { httpError, readJson, sendJson } = require('./http');
 const tzs = require('./timezones');
 const subjects = require('./subjects');
 
-const HOME = { supervisor: '/supervisor', support: '/pending', admin: '/admin' };
+const HOME = { supervisor: '/supervisor', support: '/pending', admin: '/admin', lab: '/admin/lab' };
 // 登录后的首页：学生按所属学习板块（/apdemo 或 /writing），其他角色各有固定首页
 function roleHome(account) { return account.type === 'student' ? subjects.studentHome(account) : HOME[account.type]; }
 function homeFor(account) { return account.must_change_password ? '/change-password' : roleHome(account); }
@@ -37,7 +37,7 @@ async function login(req, res) {
     throw httpError(429, 'TOO_MANY_ATTEMPTS', `尝试次数过多，请 ${config.loginLockMinutes} 分钟后再试。`);
   }
 
-  const account = username ? db.prepare('SELECT * FROM accounts WHERE username_key = ?').get(auth.usernameKey(username)) : null;
+  const account = username ? auth.asRole(db.prepare('SELECT * FROM accounts WHERE username_key = ?').get(auth.usernameKey(username))) : null;
   let ok = false;
   if (account) ok = await auth.verifyPassword(password, account.password_hash);
   else await auth.dummyVerify(password);

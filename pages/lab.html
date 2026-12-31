@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>切分实验</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/assets/css/auth.css">
+  <link rel="stylesheet" href="/assets/css/admin.css">
+  <link rel="stylesheet" href="/assets/css/admin-bank.css">
+</head>
+<body data-lab="1">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand"><span class="logo">FocusGo</span><span class="slogan">切分实验</span></div>
+      <div class="topbar-right">
+        <span class="who" id="whoami"></span>
+        <button type="button" class="btn" id="logout-btn">退出登录</button>
+      </div>
+    </div>
+  </header>
+  <main class="admin bank-admin">
+    <section id="tab-exp" class="panel-block" aria-labelledby="exp-title">
+      <h2 id="exp-title">经验库</h2>
+      <p class="muted">这里记着切分题库时遇到过的问题和解决办法。<strong>提示</strong>会附加在给 AI 的说明后面（英文）；<strong>文件名规则</strong>让程序直接把符合规则的文件建成题（AI 没认出来时兜底）。导入题库、对话导入时自动使用；可以先到“切分实验”里试，满意了再用。</p>
+      <div class="actions-row">
+        <button type="button" class="btn primary" id="x-new">新增经验</button>
+        <a class="btn" id="x-export" href="/api/lab/experiences/export" download>导出 JSON</a>
+        <label class="btn" for="x-import" id="x-import-label">导入 JSON</label><input id="x-import" type="file" accept=".json,application/json" class="sr-only">
+        <label class="x-replace"><input id="x-replace" type="checkbox"> 导入时先清空现有的</label>
+      </div>
+      <p id="x-msg" class="status" role="status"></p>
+      <form id="x-form" hidden novalidate class="x-form">
+        <div class="field"><label for="x-title">标题</label><input id="x-title" type="text" maxlength="80" required></div>
+        <div class="field"><label for="x-kind">类型</label><select id="x-kind"><option value="hint">提示（附加给 AI 的说明，用英文写）</option><option value="rule">文件名规则（程序直接建题）</option></select></div>
+        <div class="field"><label for="x-stage">适用阶段</label><select id="x-stage"><option value="all">全部</option><option value="organize">识别（整理文件）</option><option value="analyze">逐题分析</option><option value="chat">对话</option></select></div>
+        <div class="field"><label for="x-subject">科目（空 = 所有科目）</label><input id="x-subject" type="text" maxlength="60"></div>
+        <div class="field"><label for="x-body">内容</label><textarea id="x-body" rows="5" maxlength="2000"></textarea>
+          <span class="hint" id="x-body-hint">提示：用英文写给 AI 的一两句话。规则：JSON，例如 {"pattern":"^MC[-_ ]?Q?(\\d+)(?:-Q?(\\d+))?$","flags":"i","type":"mcq"}；FRQ 可加 "rubric":"(?:^|/)SG[-_ ]?Q?0*{n}\\.pdf$" 配评分标准。</span></div>
+        <div class="field"><label for="x-note">备注（给自己看）</label><input id="x-note" type="text" maxlength="500"></div>
+        <div class="actions-row"><button type="submit" class="btn primary" id="x-save">保存</button> <button type="button" class="btn" id="x-cancel">取消</button></div>
+      </form>
+      <div class="c-scroll"><table class="c-table" id="x-table"><caption class="sr-only">经验库</caption>
+        <thead><tr><th scope="col">启用</th><th scope="col">标题</th><th scope="col">类型</th><th scope="col">阶段</th><th scope="col">科目</th><th scope="col">命中</th><th scope="col">来源</th><th scope="col">操作</th></tr></thead><tbody></tbody></table></div>
+    </section>
+    <section id="tab-lab" class="panel-block" aria-labelledby="lab-title">
+      <h2 id="lab-title">切分实验</h2>
+      <p class="muted">上传一个题库 zip，用现在的经验库切分一遍，看效果、下载诊断报告；<strong>实验用的题库是隐藏的，不会出现在题库列表里，也不会被学生用到</strong>。可以改经验库后重跑，或者关掉“使用经验库”做对比。</p>
+      
+      <div class="field"><label for="lab-vocab">知识点词表和科目取自哪个题库</label><select id="lab-vocab"></select></div>
+      <div class="field consent"><label><input id="lab-useexp" type="checkbox" checked> 使用经验库</label></div>
+      <div class="actions-row">
+        <label class="btn" for="lab-zip" id="lab-zip-label">选择 zip 文件</label><input id="lab-zip" type="file" accept=".zip,application/zip" class="sr-only">
+        <span id="lab-zip-name" class="muted"></span>
+        <button type="button" class="btn primary" id="lab-start" disabled>开始实验</button>
+      </div>
+      <p id="lab-msg" class="status" role="status"></p>
+      <h3 class="sub">实验记录</h3>
+      <ul id="lab-list" class="lab-list"></ul>
+      <p id="lab-empty" class="muted" hidden>还没有做过实验。</p>
+      <div id="lab-detail" hidden></div>
+    </section>
+  </main>
+  <script src="/assets/js/page-common.js"></script>
+  <script src="/assets/js/admin-bank-exp.js"></script>
+</body>
+</html>

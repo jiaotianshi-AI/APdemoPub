@@ -2,6 +2,8 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
+  var LAB = document.body.getAttribute("data-lab") === "1";                 // 实验账号的页面：接口走 /api/lab
+  var BASE = LAB ? "/api/lab" : "/api/admin/bank";
   function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined && text !== null) n.textContent = text; return n; }
   function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
   function api(method, path, body, raw, headers) {
@@ -22,13 +24,13 @@
 
   /* ---------- 经验库 ---------- */
   var xs = { list: [], editing: null };
-  function loadExp() { return api("GET", "/api/admin/bank/experiences").then(function (d) { xs.list = d.experiences; drawExp(); }, function (e) { msg("x-msg", e.message); }); }
+  function loadExp() { return api("GET", BASE + "/experiences").then(function (d) { xs.list = d.experiences; drawExp(); }, function (e) { msg("x-msg", e.message); }); }
   function drawExp() {
     var tb = $("x-table").querySelector("tbody"); clear(tb);
     xs.list.forEach(function (x) {
       var tr = el("tr", x.enabled ? "" : "c-skipped");
       var c0 = el("td"); var cb = el("input"); cb.type = "checkbox"; cb.checked = x.enabled; cb.setAttribute("aria-label", "启用：" + x.title);
-      cb.addEventListener("change", function () { api("PATCH", "/api/admin/bank/experiences/" + x.id, { enabled: cb.checked }).then(loadExp, function (e) { msg("x-msg", e.message); loadExp(); }); });
+      cb.addEventListener("change", function () { api("PATCH", BASE + "/experiences/" + x.id, { enabled: cb.checked }).then(loadExp, function (e) { msg("x-msg", e.message); loadExp(); }); });
       c0.appendChild(cb); tr.appendChild(c0);
       var c1 = el("td"); c1.appendChild(el("strong", "", x.title)); c1.appendChild(el("div", "muted x-body", x.body)); if (x.note) c1.appendChild(el("div", "muted", "备注：" + x.note)); tr.appendChild(c1);
       tr.appendChild(el("td", "", KIND[x.kind])); tr.appendChild(el("td", "", STAGE[x.stage])); tr.appendChild(el("td", "", x.subject || "全部"));
@@ -36,7 +38,7 @@
       var c7 = el("td");
       var ed = el("button", "btn small", "编辑"); ed.type = "button"; ed.setAttribute("aria-label", "编辑：" + x.title); ed.addEventListener("click", function () { openForm(x); });
       var del = el("button", "btn danger small", "删除"); del.type = "button"; del.setAttribute("aria-label", "删除：" + x.title);
-      del.addEventListener("click", function () { if (window.confirm("删除经验“" + x.title + "”？（只想暂时不用的话，取消“启用”就行。）")) api("DELETE", "/api/admin/bank/experiences/" + x.id).then(loadExp, function (e) { msg("x-msg", e.message); }); });
+      del.addEventListener("click", function () { if (window.confirm("删除经验“" + x.title + "”？（只想暂时不用的话，取消“启用”就行。）")) api("DELETE", BASE + "/experiences/" + x.id).then(loadExp, function (e) { msg("x-msg", e.message); }); });
       c7.appendChild(ed); c7.appendChild(document.createTextNode(" ")); c7.appendChild(del); tr.appendChild(c7);
       tb.appendChild(tr);
     });
@@ -54,7 +56,7 @@
   $("x-form").addEventListener("submit", function (e) {
     e.preventDefault();
     var b = { title: $("x-title").value, kind: $("x-kind").value, stage: $("x-stage").value, subject: $("x-subject").value, body: $("x-body").value, note: $("x-note").value };
-    var p = xs.editing ? api("PATCH", "/api/admin/bank/experiences/" + xs.editing, b) : api("POST", "/api/admin/bank/experiences", b);
+    var p = xs.editing ? api("PATCH", BASE + "/experiences/" + xs.editing, b) : api("POST", BASE + "/experiences", b);
     p.then(function () { $("x-form").hidden = true; msg("x-msg", "已保存。", true); return loadExp(); }, function (er) { msg("x-msg", er.message); });
   });
   $("x-import").addEventListener("change", function () {
@@ -63,19 +65,40 @@
     rd.onload = function () {
       var data; try { data = JSON.parse(String(rd.result)); } catch (e) { msg("x-msg", "这个文件不是有效的 JSON。"); return; }
       if ($("x-replace").checked && !window.confirm("会先清空现有的全部经验，再导入。确定吗？")) return;
-      api("POST", "/api/admin/bank/experiences/import", { data: data, replace: $("x-replace").checked }).then(function (r) { msg("x-msg", "导入完成：新增 " + r.added + " 条，更新 " + r.updated + " 条，现在共 " + r.total + " 条。", true); $("x-import").value = ""; return loadExp(); }, function (er) { msg("x-msg", er.message); });
+      api("POST", BASE + "/experiences/import", { data: data, replace: $("x-replace").checked }).then(function (r) { msg("x-msg", "导入完成：新增 " + r.added + " 条，更新 " + r.updated + " 条，现在共 " + r.total + " 条。", true); $("x-import").value = ""; return loadExp(); }, function (er) { msg("x-msg", er.message); });
     };
     rd.readAsText(f);
   });
 
+  /* ---------- 实验账号（管理员设置） ---------- */
+  function loadAcct() {
+    if (LAB || !$("la-box")) return;
+    api("GET", "/api/admin/bank/lab-account").then(function (d) {
+      var a = d.account;
+      $("la-status").textContent = a ? "当前实验账号：" + a.username + (a.disabled ? "（已停用）" : "") + (a.lastLoginAt ? "，上次登录 " + a.lastLoginAt.slice(0, 16).replace("T", " ") : "，还没登录过") : "还没有实验账号。";
+      $("la-user").disabled = !!a; if (a) $("la-user").value = a.username;
+      $("la-save").textContent = a ? "重置密码" : "创建实验账号";
+      $("la-toggle").hidden = !a; $("la-del").hidden = !a;
+      $("la-toggle").textContent = a && a.disabled ? "启用" : "停用";
+      $("la-toggle").onclick = function () { api("PATCH", "/api/admin/bank/lab-account", { disabled: !a.disabled }).then(loadAcct, function (e) { msg("la-msg", e.message); }); };
+    }, function (e) { msg("la-msg", e.message); });
+  }
+  if ($("la-box")) {
+    $("la-form").addEventListener("submit", function (e) {
+      e.preventDefault();
+      api("PUT", "/api/admin/bank/lab-account", { username: $("la-user").value, password: $("la-pass").value }).then(function () { $("la-pass").value = ""; msg("la-msg", "已保存。实验账号只能进“切分实验”页面（/admin/lab）。", true); loadAcct(); }, function (er) { msg("la-msg", er.message); });
+    });
+    $("la-del").addEventListener("click", function () { if (window.confirm("删除实验账号？")) api("DELETE", "/api/admin/bank/lab-account").then(function () { $("la-user").value = ""; msg("la-msg", "已删除。", true); loadAcct(); }, function (er) { msg("la-msg", er.message); }); });
+  }
+
   /* ---------- 切分实验 ---------- */
   var ls = { timer: null, open: null };
   function loadVocab() {
-    return api("GET", "/api/admin/bank/banks").then(function (d) {
+    return api("GET", BASE + "/banks").then(function (d) {
       var sel = $("lab-vocab"); clear(sel);
       var none = el("option", "", "（不用词表）"); none.value = ""; sel.appendChild(none);
       d.banks.forEach(function (b) { var o = el("option", "", b.name + (b.subject ? "（" + b.subject + "）" : "")); o.value = String(b.id); sel.appendChild(o); });
-      var cur = $("bank-select").value; if (cur) sel.value = cur;
+      var cur = $("bank-select") ? $("bank-select").value : ""; if (cur) sel.value = cur;
     }).catch(function () { /* 忽略 */ });
   }
   var BUSY = ["queued", "extracting", "organizing", "analyzing"];
@@ -85,7 +108,7 @@
   }
   function loadLab() {
     clearTimeout(ls.timer);
-    return api("GET", "/api/admin/bank/experiments").then(function (d) {
+    return api("GET", BASE + "/experiments").then(function (d) {
       var ul = $("lab-list"); clear(ul);
       $("lab-empty").hidden = d.experiments.length > 0;
       var busy = false;
@@ -94,8 +117,8 @@
         var li = el("li", "lab-item"); li.appendChild(el("strong", "", x.name)); li.appendChild(el("div", "muted", metricsLine(x.metrics)));
         var act = el("div", "actions-row");
         var v = el("button", "btn small", "看结果"); v.type = "button"; v.addEventListener("click", function () { openLab(x.id); });
-        var a = el("a", "btn small", "下载诊断报告"); a.href = "/api/admin/bank/banks/" + x.id + "/diagnostics"; a.setAttribute("download", "");
-        var del = el("button", "btn danger small", "删除"); del.type = "button"; del.addEventListener("click", function () { if (window.confirm("删除这次实验的结果？")) api("DELETE", "/api/admin/bank/experiments/" + x.id).then(function () { if (ls.open === x.id) { ls.open = null; $("lab-detail").hidden = true; } loadLab(); }, function (e) { msg("lab-msg", e.message); }); });
+        var a = el("a", "btn small", "下载诊断报告"); a.href = BASE + "/experiments/" + x.id + "/diagnostics"; a.setAttribute("download", "");
+        var del = el("button", "btn danger small", "删除"); del.type = "button"; del.addEventListener("click", function () { if (window.confirm("删除这次实验的结果？")) api("DELETE", BASE + "/experiments/" + x.id).then(function () { if (ls.open === x.id) { ls.open = null; $("lab-detail").hidden = true; } loadLab(); }, function (e) { msg("lab-msg", e.message); }); });
         [v, a, del].forEach(function (b) { act.appendChild(b); act.appendChild(document.createTextNode(" ")); }); li.appendChild(act); ul.appendChild(li);
       });
       $("lab-start").disabled = busy || !$("lab-zip").files[0];
@@ -104,7 +127,7 @@
   }
   function openLab(id, quiet) {
     ls.open = id;
-    return api("GET", "/api/admin/bank/experiments/" + id).then(function (d) {
+    return api("GET", BASE + "/experiments/" + id).then(function (d) {
       var x = d.experiment, box = $("lab-detail"); clear(box); box.hidden = false;
       box.appendChild(el("h3", "sub", x.name));
       box.appendChild(el("p", "", metricsLine(x.metrics)));
@@ -128,15 +151,17 @@
   $("lab-start").addEventListener("click", function () {
     var f = $("lab-zip").files[0]; if (!f) return;
     $("lab-start").disabled = true; msg("lab-msg", "上传中…", true);
-    api("POST", "/api/admin/bank/experiments", undefined, f, { "X-Use-Exp": $("lab-useexp").checked ? "1" : "0", "X-Vocab-Bank": $("lab-vocab").value || "0" }).then(function (r) {
+    api("POST", BASE + "/experiments", undefined, f, { "X-Use-Exp": $("lab-useexp").checked ? "1" : "0", "X-Vocab-Bank": $("lab-vocab").value || "0" }).then(function (r) {
       msg("lab-msg", "已开始。完成后可以看结果、下载诊断报告。", true); $("lab-zip").value = ""; $("lab-zip-name").textContent = ""; ls.open = r.experiment.id; return loadLab();
     }, function (e) { msg("lab-msg", e.message); $("lab-start").disabled = false; });
   });
 
-  document.getElementById("main-tabs").addEventListener("click", function (e) {
+  var mt = document.getElementById("main-tabs");
+  if (mt) mt.addEventListener("click", function (e) {
     var b = e.target.closest(".tab"); if (!b) return;
     var t = b.getAttribute("data-tab");
     if (t === "exp") loadExp();
-    if (t === "lab") { loadVocab(); loadLab(); }
+    if (t === "lab") { loadVocab(); loadLab(); loadAcct(); }
   });
+  if (LAB) { loadExp(); loadVocab(); loadLab(); }
 })();

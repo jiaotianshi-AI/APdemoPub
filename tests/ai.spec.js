@@ -3024,3 +3024,77 @@ test("页面：经验库增改停用 + 切分实验上传、看结果；无障�
   await expect(page.locator("#lab-list .lab-item")).toHaveCount(0);
   await admin.dispose();
 });
+
+test("实验账号：管理员创建/重置/停用/删除；实验账号只能用切分实验页和经验库接口，其余页面和接口都进不去；账号列表里看不到它", async ({ playwright, baseURL, request, browser }) => {
+  const admin = await adminCtx(playwright, baseURL);
+  const name = "lab_" + Math.random().toString(36).slice(2, 8);
+  expect((await admin.put("/api/admin/bank/lab-account", { headers: H, data: { username: name, password: "short" } })).status()).toBe(422);
+  const r = await admin.put("/api/admin/bank/lab-account", { headers: H, data: { username: name, password: "labpass12345" } });
+  expect(r.status(), await r.text()).toBe(200);
+  // 账号管理列表里没有它
+  const list = (await (await admin.get("/api/admin/accounts")).json()).accounts;
+  expect(list.some((a) => a.username === name)).toBe(false);
+  const ctx = await playwright.request.newContext({ baseURL });
+  const lg = await ctx.post("/api/login", { headers: H, data: { username: name, password: "labpass12345" } });
+  expect(lg.status()).toBe(200);
+  const me = await lg.json();
+  expect(me.type).toBe("lab"); expect(me.redirect).toBe("/admin/lab");
+  // 能做的
+  expect((await ctx.get("/api/lab/experiences")).status()).toBe(200);
+  expect((await ctx.get("/api/lab/banks")).status()).toBe(200);
+  expect((await ctx.get("/api/lab/experiments")).status()).toBe(200);
+  const nx = await ctx.post("/api/lab/experiences", { headers: H, data: { title: uid("labexp"), kind: "hint", body: "From lab." } });
+  expect(nx.status()).toBe(200);
+  await ctx.delete(`/api/lab/experiences/${(await nx.json()).experience.id}`, { headers: H });
+  const zipBuf = makeZip([{ name: "BADORGANIZE/2024-MC/MC-Q09.pdf", data: textPdf("BADORGANIZE 9. b (A) x") }]);
+  const up = await ctx.post("/api/lab/experiments", { headers: { ...H, "Content-Type": "application/zip", "X-File-Name": "l.zip" }, data: zipBuf });
+  expect(up.status(), await up.text()).toBe(202);
+  const eid = (await up.json()).experiment.id;
+  for (let i = 0; i < 60; i++) { const d = (await (await ctx.get(`/api/lab/experiments/${eid}`)).json()).experiment; if (["done", "error"].includes(d.metrics.status)) break; await new Promise((s) => setTimeout(s, 300)); }
+  expect((await ctx.get(`/api/lab/experiments/${eid}/diagnostics`)).status()).toBe(200);
+  // 不能做的
+  for (const p of ["/api/admin/bank/banks", "/api/admin/accounts", "/api/admin/bank/experiences", "/api/admin/bank/lab-account", "/api/supervisor/students", "/api/student/practice", "/api/notes"]) expect((await ctx.get(p)).status(), p).toBe(403);
+  expect((await ctx.get("/api/admin/bank/files/1")).status()).toBe(403);
+  // 实验账号不能碰正式题库的诊断报告（只能是实验题库）
+  const real = await bankWith(admin);
+  expect((await ctx.get(`/api/lab/experiments/${real.id}/diagnostics`)).status()).toBe(404);
+  expect((await ctx.delete(`/api/lab/experiments/${real.id}`, { headers: H })).status()).toBe(404);
+  // 页面
+  const pg = async (p) => (await ctx.get(p, { maxRedirects: 0 }));
+  expect((await pg("/admin/lab")).status()).toBe(200);
+  for (const p of ["/admin", "/admin/bank", "/admin/notes", "/supervisor", "/apdemo", "/note", "/pending"]) { const x = await pg(p); expect([302, 303], p).toContain(x.status()); expect(x.headers()["location"], p).toBe("/admin/lab"); }
+  expect((await ctx.get("/assets/js/admin-bank.js")).status()).toBe(403);
+  expect((await ctx.get("/assets/js/admin-bank-exp.js")).status()).toBe(200);
+  // 停用后不能登录；重置密码后旧登录失效；删除
+  expect((await admin.patch("/api/admin/bank/lab-account", { headers: H, data: { disabled: true } })).status()).toBe(200);
+  expect((await ctx.get("/api/lab/experiences")).status()).toBe(401);
+  expect((await request.post("/api/login", { headers: H, data: { username: name, password: "labpass12345" } })).status()).toBe(401);
+  expect((await admin.put("/api/admin/bank/lab-account", { headers: H, data: { password: "newlabpass999" } })).status()).toBe(200);
+  expect((await request.post("/api/login", { headers: H, data: { username: name, password: "newlabpass999" } })).status()).toBe(200);
+  // 普通角色看不到管理接口
+  expect((await request.get("/api/admin/bank/lab-account")).status()).toBe(403);
+  expect((await admin.delete("/api/admin/bank/lab-account", { headers: H })).status()).toBe(200);
+  expect((await request.post("/api/login", { headers: H, data: { username: name, password: "newlabpass999" } })).status()).toBe(401);
+  await ctx.dispose(); await admin.dispose();
+});
+
+test("页面：实验账号登录后进入切分实验页，能看到经验库和实验；无障碍", async ({ browser, playwright, baseURL }) => {
+  const ctxb = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+  const page = await ctxb.newPage();
+  const admin = await adminCtx(playwright, baseURL);
+  const name = "lab_" + Math.random().toString(36).slice(2, 8);
+  await admin.put("/api/admin/bank/lab-account", { headers: H, data: { username: name, password: "labpass12345" } });
+  await page.goto("/login");
+  await page.fill("#username", name); await page.fill("#password", "labpass12345");
+  await page.click("button[type=submit]");
+  await page.waitForURL("**/admin/lab");
+  await expect(page.locator("#x-table tbody tr").first()).toBeVisible();
+  await expect(page.locator("#lab-start")).toBeDisabled();
+  const axe = await new AxeBuilder({ page }).analyze();
+  expect(axe.violations.filter((v) => ["serious", "critical"].includes(v.impact))).toEqual([]);
+  await page.goto("/admin");
+  await expect(page).toHaveURL(/\/admin\/lab$/);
+  await ctxb.close();
+  await admin.delete("/api/admin/bank/lab-account", { headers: H });
+  await admin.dispose();
+});

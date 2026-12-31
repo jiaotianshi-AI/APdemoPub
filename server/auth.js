@@ -75,8 +75,10 @@ function getAccountBySession(token) {
     SELECT a.* FROM sessions s JOIN accounts a ON a.id = s.account_id
     WHERE s.token_hash = ? AND s.expires_at > ? AND a.disabled = 0`)
     .get(sha256(token), new Date().toISOString());
-  return row || null;
+  return row ? asRole(row) : null;
 }
+// 实验账号在库里是 support 类型，程序里当作独立的 'lab' 角色（不属于任何其他角色）
+function asRole(row) { return row && row.lab ? Object.assign({}, row, { type: 'lab' }) : row; }
 
 function deleteSession(token) {
   if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
@@ -133,6 +135,6 @@ function clearFailures(key) { fails.delete(key); }
 module.exports = {
   sessionDaysFor,
   normalizeUsername, usernameKey, hashPassword, verifyPassword, generatePassword, validateNewPassword, dummyVerify,
-  createSession, getAccountBySession, deleteSession, deleteAccountSessions, purgeExpiredSessions,
+  createSession, getAccountBySession, asRole, deleteSession, deleteAccountSessions, purgeExpiredSessions,
   parseCookies, sessionCookie, clearCookie, throttleState, registerFailure, clearFailures
 };

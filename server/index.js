@@ -27,7 +27,7 @@ const PUBLIC_FILES = new Set(['/assets/css/auth.css', '/assets/js/login.js']);
 const CHANGE_PW_FILES = new Set(['/assets/css/auth.css', '/assets/js/change-password.js', '/assets/js/page-common.js']);
 // 仅特定角色可取的文件
 const ROLE_FILES = {
-  '/assets/css/admin.css': 'admin', '/assets/js/admin.js': 'admin', '/assets/js/admin-ai.js': 'admin', '/assets/js/admin-writing.js': 'admin',
+  '/assets/css/admin.css': ['admin', 'lab'], '/assets/js/admin.js': 'admin', '/assets/js/admin-ai.js': 'admin', '/assets/js/admin-writing.js': 'admin',
   '/assets/css/supervisor.css': 'supervisor', '/assets/js/supervisor.js': 'supervisor',
   '/assets/css/exam.css': 'student', '/assets/js/exam.js': 'student',
   '/assets/css/daily.css': 'student', '/assets/js/daily.js': 'student', '/assets/js/pdf-view.js': 'student',
@@ -35,7 +35,7 @@ const ROLE_FILES = {
   '/assets/js/practice.js': 'student', '/assets/css/practice.css': 'student',
   '/assets/js/supervisor-analysis.js': 'supervisor',
   '/assets/js/supervisor-grading.js': 'supervisor', '/assets/js/bank-result.js': 'supervisor', '/assets/css/supervisor-grading.css': 'supervisor',
-  '/assets/css/admin-bank.css': 'admin', '/assets/js/admin-bank.js': 'admin', '/assets/js/admin-bank-chat.js': 'admin', '/assets/js/admin-bank-merge.js': 'admin', '/assets/js/admin-bank-exp.js': 'admin',
+  '/assets/css/admin-bank.css': ['admin', 'lab'], '/assets/js/admin-bank.js': 'admin', '/assets/js/admin-bank-chat.js': 'admin', '/assets/js/admin-bank-merge.js': 'admin', '/assets/js/admin-bank-exp.js': ['admin', 'lab'],
   '/assets/css/admin-notes.css': 'admin', '/assets/js/admin-notes.js': 'admin',
   '/assets/css/writing.css': 'student', '/assets/js/writing.js': 'student',
   '/assets/css/writing-home.css': 'student', '/assets/js/writing-home.js': 'student'
@@ -55,6 +55,7 @@ const PAGE_ROUTES = {
   '/note': { role: null, file: path.join(PAGES, 'note.html') }, // 所有登录的角色都能进（意见与计划）
   '/admin/notes': { role: 'admin', file: path.join(PAGES, 'admin-notes.html') },
   '/admin/bank': { role: 'admin', file: path.join(PAGES, 'admin-bank.html') },
+  '/admin/lab': { role: 'lab', file: path.join(PAGES, 'lab.html') }, // 实验账号唯一能进的页面
   '/supervisor': { role: 'supervisor', file: path.join(PAGES, 'supervisor.html') },
   '/supervisor/grading-test': { role: 'supervisor', file: path.join(PAGES, 'supervisor-grading.html') },
   '/pending': { role: 'support', file: path.join(PAGES, 'pending.html') },
@@ -105,6 +106,11 @@ async function handleApi(req, res, pathname) {
     if (ctx.account.type !== 'admin') throw httpError(403, 'FORBIDDEN', '没有权限。');
     return adminApi(req, res, pathname, ctx);
   }
+  if (pathname.startsWith('/api/lab/')) {
+    if (ctx.account.type !== 'lab') throw httpError(403, 'FORBIDDEN', '没有权限。');
+    return require('./routes-lab')(req, res, pathname, ctx);
+  }
+  if (ctx.account.type === 'lab' && pathname !== '/api/me') throw httpError(403, 'FORBIDDEN', '没有权限。');
   if (pathname === '/api/notes' || pathname.startsWith('/api/notes/')) return notesApi(req, res, pathname, ctx); // 所有角色都能提交和查看自己的意见
   if (pathname.startsWith('/api/student/')) {
     if (ctx.account.type !== 'student') throw httpError(403, 'FORBIDDEN', '没有权限。');
@@ -163,13 +169,14 @@ function handlePage(req, res, pathname) {
 
   const route = PAGE_ROUTES[pathname];
   if (route) {
+    if (account.type === 'lab' && route.role !== 'lab' && pathname !== '/change-password') return redirect(res, authRoutes.homeFor(account)); // 实验账号：只有实验页
     if (route.role && route.role !== account.type) return redirect(res, authRoutes.homeFor(account));
     if (route.direction && subjects.directionOf(account) !== route.direction) return redirect(res, authRoutes.homeFor(account)); // 进错了板块：送回自己的板块
     return sendFile(req, res, route.file, route.ownCsp ? {} : (route.csp ? { 'Content-Security-Policy': route.csp } : pageHeaders));
   }
 
   if (pathname.startsWith('/assets/') || pathname.startsWith('/data/')) {
-    if (ROLE_FILES[pathname] && ROLE_FILES[pathname] !== account.type) return sendText(res, 403, 'Forbidden');
+    if (ROLE_FILES[pathname] && ![].concat(ROLE_FILES[pathname]).includes(account.type)) return sendText(res, 403, 'Forbidden');
     const file = safeJoin(config.root, pathname.slice(1));
     return file ? sendFile(req, res, file) : sendText(res, 404, 'Not found');
   }

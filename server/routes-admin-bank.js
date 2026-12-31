@@ -236,6 +236,8 @@ async function expRoutes(req, res, ctx, M, pathname) {
       return sendJson(res, 202, { experiment: { id: bid } });
     }
   }
+  m = /^\/api\/admin\/bank\/experiments\/(\d+)\/diagnostics$/.exec(pathname);
+  if (m && M === 'GET') { experimentRow(Number(m[1])); return diagnostics(res, ctx, Number(m[1])); }
   m = /^\/api\/admin\/bank\/experiments\/(\d+)$/.exec(pathname);
   if (m) {
     const b = experimentRow(Number(m[1]));
@@ -692,7 +694,9 @@ function exportLog(res, ctx, url) {
   res.end(body);
 }
 
-module.exports = async function adminBankApi(req, res, pathname, ctx) {
+module.exports = adminBankApi;
+module.exports.expRoutes = expRoutes;
+async function adminBankApi(req, res, pathname, ctx) {
   const url = new URL(req.url, 'http://localhost');
   const M = req.method;
   if (pathname === '/api/admin/bank/banks') {
@@ -719,6 +723,7 @@ module.exports = async function adminBankApi(req, res, pathname, ctx) {
   if (m && M === 'GET') return packageBank(req, res, ctx, Number(m[1]), url);
   m = /^\/api\/admin\/bank\/banks\/(\d+)\/analysis(\/export)?$/.exec(pathname);
   if (m && M === 'GET') return m[2] ? analysisExport(res, ctx, Number(m[1])) : analysisJson(res, Number(m[1]));
+  if (pathname === '/api/admin/bank/lab-account') return require('./routes-lab').manage(req, res, ctx, M);
   if (/^\/api\/admin\/bank\/(experiences|experiments)/.test(pathname)) { const r = await expRoutes(req, res, ctx, M, pathname); if (r !== false) return; }
   if (/^\/api\/admin\/bank\/(banks\/\d+\/drafts|drafts\/)/.test(pathname)) { const r = await draftRoutes(req, res, ctx, M, pathname); if (r !== false) return; }
   if (pathname === '/api/admin/bank/merges' && M === 'POST') { const b = await readJson(req); return sendJson(res, 200, { merge: await merge.create(Array.isArray(b.bankIds) ? b.bankIds : [], b.name, ctx.account.username) }); }

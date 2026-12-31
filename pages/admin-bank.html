@@ -83,6 +83,15 @@
     <section id="tab-lab" class="panel-block" hidden aria-labelledby="lab-title">
       <h2 id="lab-title">切分实验</h2>
       <p class="muted">上传一个题库 zip，用现在的经验库切分一遍，看效果、下载诊断报告；<strong>实验用的题库是隐藏的，不会出现在题库列表里，也不会被学生用到</strong>。可以改经验库后重跑，或者关掉“使用经验库”做对比。</p>
+      <details id="la-box" class="x-form"><summary>实验账号（给协助调试的人用，只能进切分实验页，不能看别的）</summary>
+        <p id="la-status" class="muted" role="status"></p>
+        <form id="la-form" novalidate>
+          <div class="field"><label for="la-user">账号名</label><input id="la-user" type="text" maxlength="32" autocomplete="off"></div>
+          <div class="field"><label for="la-pass">密码（至少 8 位；重置时填新密码）</label><input id="la-pass" type="text" maxlength="128" autocomplete="off"></div>
+          <div class="actions-row"><button type="submit" class="btn primary" id="la-save">创建实验账号</button> <button type="button" class="btn" id="la-toggle" hidden>停用</button> <button type="button" class="btn danger" id="la-del" hidden>删除</button></div>
+          <p id="la-msg" class="status" role="status"></p>
+        </form>
+      </details>
       <div class="field"><label for="lab-vocab">知识点词表和科目取自哪个题库</label><select id="lab-vocab"></select></div>
       <div class="field consent"><label><input id="lab-useexp" type="checkbox" checked> 使用经验库</label></div>
       <div class="actions-row">
