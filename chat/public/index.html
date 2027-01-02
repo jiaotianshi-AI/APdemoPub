@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>角色扮演对话</title>
+<link rel="stylesheet" href="/chat/style.css">
+</head>
+<body>
+<header>
+  <h1>角色扮演对话</h1>
+  <nav>
+    <button id="to-setup" type="button" hidden>返回选择</button>
+    <a class="button" href="/chat/edit">编辑提示语</a>
+    <button id="logout" type="button">退出</button>
+  </nav>
+</header>
+<main>
+  <section id="setup">
+    <form id="setup-form" class="card">
+      <label for="background">对话背景</label>
+      <select id="background"></select>
+      <fieldset id="roles"><legend>参与角色（至少 2 个）</legend></fieldset>
+      <label for="user-role">你扮演</label>
+      <select id="user-role"></select>
+      <button class="primary">开始对话</button>
+    </form>
+    <h2>以前的对话</h2>
+    <ul id="sessions" class="list"></ul>
+  </section>
+  <section id="chat" hidden>
+    <div class="card intro">
+      <h2 id="chat-title"></h2>
+      <p id="chat-intro"></p>
+      <p id="chat-when" class="muted"></p>
+      <ul id="chat-roles"></ul>
+    </div>
+    <div id="log" role="log" aria-label="对话记录"></div>
+    <p id="status" class="muted" role="status"></p>
+    <form id="say" class="composer">
+      <div id="pick" class="pick" role="group" aria-label="指定谁发言"></div>
+      <label for="text" id="text-label">你的话</label>
+      <textarea id="text" rows="3" maxlength="2000"></textarea>
+      <button class="primary" id="send">发送</button>
+    </form>
+  </section>
+  <p id="error" class="error" role="alert"></p>
+</main>
+<script src="/chat/common.js"></script>
+<script src="/chat/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>编辑提示语 · 角色扮演</title>
+<link rel="stylesheet" href="/chat/style.css">
+</head>
+<body>
+<header>
+  <h1>编辑提示语</h1>
+  <nav><a class="button" href="/chat">返回对话</a></nav>
+</header>
+<main>
+  <div class="card">
+    <label for="kind">类型</label>
+    <select id="kind"><option value="bg">对话背景</option><option value="role">对话角色</option></select>
+    <label for="file">文件</label>
+    <select id="file"></select>
+    <button id="new" type="button">新建</button>
+  </div>
+  <form id="editor" class="card" hidden>
+    <label for="name">文件名（如：三国历史-赤壁之战-建安十三年）</label>
+    <input id="name" maxlength="60" required>
+    <p id="hint" class="muted"></p>
+    <label for="content">内容（Markdown）</label>
+    <textarea id="content" rows="18" spellcheck="false" required></textarea>
+    <button class="primary">保存</button>
+    <button id="delete" type="button" class="danger">删除</button>
+  </form>
+  <p id="status" class="muted" role="status"></p>
+  <p id="error" class="error" role="alert"></p>
+</main>
+<script src="/chat/common.js"></script>
+<script src="/chat/edit.js"></script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+:root { --bg: #faf8f4; --card: #fff; --ink: #222; --muted: #5a5a5a; --line: #cfc8bb; --accent: #8a3b12; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "PingFang SC", sans-serif; background: var(--bg); color: var(--ink); overflow-wrap: anywhere; }
+header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 8px 16px; border-bottom: 1px solid var(--line); }
+nav { display: flex; flex-wrap: wrap; gap: 8px; }
+main { max-width: 760px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 1.25rem; margin: 0; }
+h2 { font-size: 1.1rem; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; display: flex; flex-direction: column; gap: 8px; }
+label, legend { font-weight: 600; }
+input, select, textarea, button, .button { font: inherit; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; background: #fff; color: var(--ink); }
+input, select, textarea { width: 100%; }
+textarea { resize: vertical; }
+button, .button { min-width: 44px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+button:disabled { opacity: .55; cursor: default; }
+.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.danger { color: #9b1c1c; border-color: #9b1c1c; }
+fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0; padding: 8px 12px; min-width: 0; }
+.check { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 400; }
+.check input { width: 22px; height: 22px; min-height: 0; flex: none; }
+.list { list-style: none; padding: 0; }
+.list li { display: flex; gap: 8px; margin-bottom: 8px; }
+.list li button:first-child { flex: 1; justify-content: flex-start; text-align: left; }
+.muted { color: var(--muted); margin: 0; }
+.error { color: #9b1c1c; margin: 8px 0; }
+.intro p, .intro h2 { margin: 0; white-space: pre-wrap; }
+.msg { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin: 0 24px 10px 0; }
+.msg.mine { margin: 0 0 10px 24px; background: #f4ebe2; }
+.msg strong { color: var(--accent); }
+.msg p { margin: 4px 0 0; white-space: pre-wrap; }
+.composer { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.pick { display: flex; flex-wrap: wrap; gap: 8px; }
