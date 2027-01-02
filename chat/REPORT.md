@@ -1,20 +1,20 @@
 # /chat 角色扮演对话：第一版报告
 
 ## 做了什么
-- 独立服务 `chat`（`127.0.0.1:3100`，用户 `chat`，代码 `/opt/chat`，数据 `/var/lib/chat`），无外部依赖；主应用代码、数据库、密钥、`apdemo.service` 未改。
+- 独立服务 `chat`（`127.0.0.1:3110`，用户 `chat`，代码 `/opt/chat`，数据 `/var/lib/chat`），无外部依赖；主应用代码、数据库、密钥、`apdemo.service` 未改。
 - 页面：口令页、对话页（选背景/角色/扮演谁，默认上次选择；开场、接话、指定发言、对话记录）、提示语编辑页。
 - 示例：背景 1 个（荆州归降，赤壁之战前夜），角色 3 个（曹操、蔡瑁、贾诩）。
 - 每个角色单独调用 DeepSeek，只拿到背景、自己的设定、他人的“公开身份”和对话记录。
-- `deploy/focus.caddy`：把 `/chat`、`/chat/*` 转给 3100，其余照旧。
+- `deploy/focus.caddy`：把 `/chat`、`/chat/*` 转给 3110，其余照旧。
 
 ## 部署（在服务器上执行）
 记下当前分支（最后要切回去）：
 ```bash
 cd ~/APdemoPub && git branch --show-current
 ```
-确认 3100 端口空闲（应无输出）：
+确认 3110 端口空闲（应无输出）：
 ```bash
-sudo ss -ltnp | grep ':3100 '
+sudo ss -ltnp | grep ':3110 '
 ```
 取代码：
 ```bash

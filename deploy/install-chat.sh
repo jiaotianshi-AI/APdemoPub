@@ -31,8 +31,14 @@ if ! grep -qE '^CHAT_PASSWORD=.{8,}' "$ENV_FILE"; then
   echo "文件已装好。请先编辑 $ENV_FILE 填写口令和密钥，然后重新运行本脚本。"
   exit 0
 fi
+# 端口被别的程序占着就停下，不去抢
+OWN_PID="$(systemctl show -p MainPID --value chat.service 2>/dev/null || true)"
+HOLDER="$(ss -ltnpH 'sport = :3110' 2>/dev/null || true)"
+if [ -n "$HOLDER" ] && ! grep -q "pid=${OWN_PID:-0}," <<<"$HOLDER"; then
+  echo "端口 3110 已被别的程序占用，没有启动 chat："; echo "$HOLDER"; exit 1
+fi
 systemctl enable chat.service
 systemctl restart chat.service
 sleep 1
 systemctl --no-pager --lines=5 status chat.service | head -12 || true
-curl -fsS -o /dev/null http://127.0.0.1:3100/chat/login && echo "chat 服务正常。" || { echo "服务没有响应，请看：journalctl -u chat -n 30"; exit 1; }
+curl -fsS --max-time 10 -o /dev/null http://127.0.0.1:3110/chat/login && echo "chat 服务正常。" || { echo "服务没有响应，请看：journalctl -u chat -n 30"; exit 1; }

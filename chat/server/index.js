@@ -213,5 +213,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 const HOST = env.HOST || '127.0.0.1';
-const PORT = Number(env.PORT) || 3100;
+const PORT = Number(env.PORT) || 3110;
 server.listen(PORT, HOST, () => console.log(`chat 服务已启动：http://${HOST}:${PORT}/chat`));

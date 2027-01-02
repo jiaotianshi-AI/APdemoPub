@@ -8,7 +8,7 @@ focus.locprof.com {
 	# /chat 是独立的小服务（chat.service）；其余请求仍给主应用
 	@chat path /chat /chat/*
 	handle @chat {
-		reverse_proxy 127.0.0.1:3100
+		reverse_proxy 127.0.0.1:3110
 	}
 	handle {
 		reverse_proxy 127.0.0.1:3000

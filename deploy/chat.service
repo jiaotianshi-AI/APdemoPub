@@ -9,7 +9,7 @@ WorkingDirectory=/opt/chat
 EnvironmentFile=/etc/chat.env
 Environment=NODE_ENV=production
 Environment=HOST=127.0.0.1
-Environment=PORT=3100
+Environment=PORT=3110
 Environment=CHAT_DATA=/var/lib/chat
 ExecStart=/usr/bin/node server/index.js
 Restart=on-failure
