@@ -75,7 +75,7 @@ function openChat(session) {
   $('to-setup').hidden = false;
   $('chat-title').textContent = session.title;
   $('chat-intro').textContent = session.intro;
-  $('chat-when').textContent = [session.time, session.place].filter(Boolean).join(' · ');
+  $('chat-when').textContent = [session.time, session.place].map((t) => t.replace(/。$/, '')).filter(Boolean).join(' · ');
   $('chat-roles').replaceChildren(...session.roles.map((r) => el('li', {
     textContent: `${r.name}${r.name === session.userRole ? '（你）' : ''}：${r.public}`
   })));
