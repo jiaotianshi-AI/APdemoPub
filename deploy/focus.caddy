@@ -5,7 +5,14 @@
 # 站内分成两个板块：/apdemo（AP 自学）和 /writing（写作），由应用按学生账号的学习科目分流。
 focus.locprof.com {
 	encode zstd gzip
-	reverse_proxy 127.0.0.1:3000
+	# /chat 是独立的小服务（chat.service）；其余请求仍给主应用
+	@chat path /chat /chat/*
+	handle @chat {
+		reverse_proxy 127.0.0.1:3100
+	}
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		-Server

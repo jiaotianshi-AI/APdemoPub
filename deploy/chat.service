@@ -1,0 +1,26 @@
+[Unit]
+Description=chat role-play web app (/chat)
+After=network.target
+
+[Service]
+User=chat
+Group=chat
+WorkingDirectory=/opt/chat
+EnvironmentFile=/etc/chat.env
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3100
+Environment=CHAT_DATA=/var/lib/chat
+ExecStart=/usr/bin/node server/index.js
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/chat
+InaccessiblePaths=-/var/lib/apdemo -/var/backups/apdemo
+
+[Install]
+WantedBy=multi-user.target
